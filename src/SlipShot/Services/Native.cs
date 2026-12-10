@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -31,7 +32,31 @@ internal static class Native
     [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] internal static extern bool GetWindowRect(IntPtr hwnd,out RectI rect);
+    private delegate bool EnumWindowsProc(IntPtr hwnd,IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback,IntPtr data);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint process);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd,char[] name,int max);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out RectI value,int size);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int value,int size);
     internal static bool PointerInside(IntPtr hwnd) => GetCursorPos(out var p) && GetWindowRect(hwnd,out var r) && p.X>=r.Left && p.X<r.Right && p.Y>=r.Top && p.Y<r.Bottom;
+
+    // Visible top-level windows, topmost first, as physical screen rects. Skips our own, minimized, cloaked
+    // (other virtual desktops, suspended UWP) and shell-desktop windows. DWM bounds exclude invisible resize borders.
+    internal static List<Int32Rect> SnapWindows()
+    {
+        var list=new List<Int32Rect>(); uint self=(uint)Environment.ProcessId; var name=new char[16];
+        EnumWindows((h,_)=>
+        {
+            if(!IsWindowVisible(h)||IsIconic(h)||GetWindowThreadProcessId(h,out var process)==0||process==self) return true;
+            if(DwmGetWindowAttribute(h,14,out int cloaked,sizeof(int))==0&&cloaked!=0) return true;
+            if(new string(name,0,Math.Max(0,GetClassName(h,name,name.Length))) is "Progman" or "WorkerW") return true;
+            if(DwmGetWindowAttribute(h,9,out RectI r,Marshal.SizeOf<RectI>())!=0&&!GetWindowRect(h,out r)) return true;
+            if(r.Width>0&&r.Height>0) list.Add(new Int32Rect(r.Left,r.Top,r.Width,r.Height));
+            return true;
+        },IntPtr.Zero);
+        return list;
+    }
 
     internal static CaptureMonitor MonitorAtPointer()
     {

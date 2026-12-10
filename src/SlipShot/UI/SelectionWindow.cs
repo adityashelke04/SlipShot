@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
@@ -14,13 +15,15 @@ internal sealed class SelectionWindow : Window
 {
     private readonly CaptureMonitor monitor;
     private readonly SelectionSurface surface;
+    private readonly IReadOnlyList<Int32Rect> windows;
     private Point? anchor;
     private Point endpoint;
     public Int32Rect? Selection { get; private set; }
     public CaptureIntent Intent { get; private set; }
-    internal SelectionWindow(BitmapSource frame,CaptureMonitor monitor)
+    // windows: snap targets in frame pixels, topmost first, captured once with the frame.
+    internal SelectionWindow(BitmapSource frame,CaptureMonitor monitor,IReadOnlyList<Int32Rect>? windows=null)
     {
-        this.monitor=monitor;
+        this.monitor=monitor; this.windows=windows??Array.Empty<Int32Rect>();
         Title="SlipShot — select within this monitor";
         WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.NoResize; ShowInTaskbar=false; Topmost=true;
         Width=monitor.Bounds.Width/monitor.Scale; Height=monitor.Bounds.Height/monitor.Scale;
@@ -28,15 +31,17 @@ internal sealed class SelectionWindow : Window
         surface=new SelectionSurface(frame); Content=surface;
         SourceInitialized+=(_,_)=> { Native.Place(this,monitor.Bounds); HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(Messages); };
         Loaded+=(_,_)=> { Native.Place(this,monitor.Bounds); Focus(); };
-        MouseLeftButtonDown+=(_,e)=> { if(e.ClickCount==2) { SelectAll(); return; } anchor=PixelPoint(e.GetPosition(surface)); endpoint=anchor.Value; CaptureMouse(); Update(); };
+        MouseLeftButtonDown+=(_,e)=> { if(e.ClickCount==2) { SelectAll(); return; } anchor=PixelPoint(e.GetPosition(surface)); endpoint=anchor.Value; surface.Hover=WindowSnap.HitTest(this.windows,anchor.Value); CaptureMouse(); Update(); };
         MouseMove+=(_,e)=>
         {
             var p=PixelPoint(e.GetPosition(surface));
-            if(anchor.HasValue && IsMouseCaptured) { endpoint=p; Update(); }
-            // Repaint only when the source pixel under the pointer changes; 4K frames make every render costly.
-            else if(surface.Pointer is not { } old || (int)old.X!=(int)p.X || (int)old.Y!=(int)p.Y) { surface.Pointer=p; surface.InvalidateVisual(); }
+            // Leaving the click slop turns a window click into a free drag.
+            if(anchor.HasValue && IsMouseCaptured) { if(!WindowSnap.IsClick(anchor.Value,p)) surface.Hover=null; endpoint=p; Update(); return; }
+            var hover=WindowSnap.HitTest(this.windows,p);
+            // Repaint only when the hovered window or the source pixel under the pointer changes; 4K frames make every render costly.
+            if(hover!=surface.Hover || surface.Pointer is not { } old || (int)old.X!=(int)p.X || (int)old.Y!=(int)p.Y) { surface.Pointer=p; surface.Hover=hover; surface.InvalidateVisual(); }
         };
-        MouseLeftButtonUp+=(_,e)=> { if(anchor.HasValue) { endpoint=PixelPoint(e.GetPosition(surface)); Intent=CaptureIntents.FromRelease(Keyboard.Modifiers); Finish(); } };
+        MouseLeftButtonUp+=(_,e)=> { if(anchor.HasValue) { endpoint=PixelPoint(e.GetPosition(surface)); Intent=CaptureIntents.FromRelease(Keyboard.Modifiers); if(surface.Hover is { } snapped) { Selection=snapped; Close(); } else Finish(); } };
         LostMouseCapture+=(_,_)=> { if(IsVisible) { anchor=null; surface.Selection=Rect.Empty; surface.InvalidateVisual(); } };
         KeyDown+=Keys;
         Deactivated+=(_,_)=> { if(IsVisible) Close(); };
@@ -61,7 +66,7 @@ internal sealed class SelectionWindow : Window
         // Intent keys finish at any time: mid-drag, in keyboard mode, or with no anchor (whole monitor).
         if(CaptureIntents.FromKey(e.Key,Keyboard.Modifiers) is { } intent) { Intent=intent; if(anchor.HasValue) Finish(); else SelectAll(); e.Handled=true; return; }
         if(!anchor.HasValue && e.Key==Key.F) { Intent=CaptureIntent.Preview; SelectAll(); e.Handled=true; return; }
-        if(e.Key==Key.Space && !anchor.HasValue) { anchor=surface.Pointer??new Point(w/2d,h/2d); endpoint=anchor.Value; Update(); e.Handled=true; return; }
+        if(e.Key==Key.Space && !anchor.HasValue) { surface.Hover=null; anchor=surface.Pointer??new Point(w/2d,h/2d); endpoint=anchor.Value; Update(); e.Handled=true; return; }
         int step=(Keyboard.Modifiers&ModifierKeys.Shift)!=0?10:1;
         Vector move=e.Key switch { Key.Left=>new(-step,0),Key.Right=>new(step,0),Key.Up=>new(0,-step),Key.Down=>new(0,step),_=>default };
         if(move==default) return;
@@ -77,19 +82,21 @@ internal sealed class SelectionWindow : Window
         internal BitmapSource Frame=>frame;
         internal Rect Selection=Rect.Empty;
         internal Point? Pointer;
+        internal Int32Rect? Hover;
         protected override void OnRender(DrawingContext dc)
         {
             var viewport=new Rect(0,0,ActualWidth,ActualHeight);
             dc.DrawImage(frame,viewport);
-            var selected=Selection.IsEmpty?Rect.Empty:new Rect(Selection.X/frame.PixelWidth*ActualWidth,Selection.Y/frame.PixelHeight*ActualHeight,Selection.Width/frame.PixelWidth*ActualWidth,Selection.Height/frame.PixelHeight*ActualHeight);
+            var shown=Hover is { } h?new Rect(h.X,h.Y,h.Width,h.Height):Selection;
+            var selected=shown.IsEmpty?Rect.Empty:new Rect(shown.X/frame.PixelWidth*ActualWidth,shown.Y/frame.PixelHeight*ActualHeight,shown.Width/frame.PixelWidth*ActualWidth,shown.Height/frame.PixelHeight*ActualHeight);
             var shade=new SolidColorBrush(Color.FromArgb(145,0,0,0));
             if(selected.IsEmpty) dc.DrawRectangle(shade,null,viewport);
             else
             {
                 dc.DrawGeometry(shade,null,new CombinedGeometry(GeometryCombineMode.Exclude,new RectangleGeometry(viewport),new RectangleGeometry(selected)));
-                dc.DrawRectangle(null,new Pen(Brushes.White,1),selected);
+                dc.DrawRectangle(null,new Pen(Brushes.White,Hover is null?1:2),selected);
             }
-            string label=Selection.IsEmpty?"Drag a region · Enter, F or double-click captures the whole monitor · Esc cancels\nKeyboard: arrows move, Space starts, arrows adjust, Enter captures\nCtrl+C copy · Ctrl+S save · Ctrl+E edit · Ctrl+P pin · Ctrl+release copies, Shift+release edits":$"{Math.Ceiling(Selection.Width):0} × {Math.Ceiling(Selection.Height):0} px · Release or Enter to capture · Esc cancels\nCtrl+C copy · Ctrl+S save · Ctrl+E edit · Ctrl+P pin";
+            string label=Hover is { } w?$"{w.Width} × {w.Height} px · Click to capture this window · Drag for a region · Esc cancels\nCtrl+click copies, Shift+click edits":Selection.IsEmpty?"Click a window or drag a region · Enter or F captures the whole monitor · Esc cancels\nKeyboard: arrows move, Space starts, arrows adjust, Enter captures\nCtrl+C copy · Ctrl+S save · Ctrl+E edit · Ctrl+P pin · Ctrl+release copies, Shift+release edits":$"{Math.Ceiling(Selection.Width):0} × {Math.Ceiling(Selection.Height):0} px · Release or Enter to capture · Esc cancels\nCtrl+C copy · Ctrl+S save · Ctrl+E edit · Ctrl+P pin";
             var text=Text(label);
             var panel=new SolidColorBrush(Color.FromArgb(240,20,20,19));
             double x=Math.Max(12,(ActualWidth-text.Width)/2),y=24;

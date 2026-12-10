@@ -143,7 +143,8 @@ internal sealed class AppController : IDisposable
             var intent=CaptureIntent.Preview;
             if(!repeat)
             {
-                var window=new SelectionWindow(frame,monitor);overlay=window;
+                var b=monitor.Bounds;
+                var window=new SelectionWindow(frame,monitor,WindowSnap.ToFrame(Native.SnapWindows(),b.Left,b.Top,frame.PixelWidth,frame.PixelHeight));overlay=window;
                 var selected=new TaskCompletionSource<Int32Rect?>(TaskCreationOptions.RunContinuationsAsynchronously);
                 window.Closed+=(_,_)=>selected.TrySetResult(window.Selection);
                 window.Show();
