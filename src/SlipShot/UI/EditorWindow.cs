@@ -739,12 +739,16 @@ public sealed class EditorWindow : Window
         }
         if (_before is null) return;
         var point = ImagePoint(e);
+        bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        if (shift && (_gesture == Gesture.Crop || (_gesture == Gesture.Draw && _tool is ToolKind.Rectangle or ToolKind.Ellipse or ToolKind.Redaction)))
+            point = EditorMath.ConstrainSquare(_start, point);
+        else if (shift && _gesture == Gesture.Draw && _tool is ToolKind.Arrow or ToolKind.Line) point = EditorMath.SnapAngle45(_start, point);
         if (_gesture == Gesture.Crop) _cropPreview = GeometryUtil.Normalize(_start, point, _before.Crop);
         else if (_original is not null)
         {
             Annotation annotation;
             if (_gesture == Gesture.Move)
-                annotation = GeometryUtil.Move(_original, point - _start);
+                annotation = GeometryUtil.Move(_original, shift ? EditorMath.LockAxis(point - _start) : point - _start);
             else if (_gesture == Gesture.Resize)
             {
                 Rect resized = ResizeBounds(_original.Bounds, _handle, point);
