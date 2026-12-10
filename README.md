@@ -96,7 +96,7 @@ python scripts/bootstrap-compiler.py
 
 ## Limits and privacy
 
-- GDI still-image capture is SDR, without cursor inclusion. HDR colors may differ. Protected surfaces and exclusive fullscreen may return black/unavailable images. An all-black frame is rejected, including a legitimately all-black desktop. No hooks, injection, elevation, anti-cheat interaction or bypass is attempted.
+- GDI still-image capture is SDR, without cursor inclusion. HDR colors may differ. Protected surfaces and exclusive fullscreen may return black/unavailable images. An all-black frame is accepted, so a protected surface may produce a black image rather than an error. No hooks, injection, elevation, anti-cheat interaction or bypass is attempted.
 - Capture exclusion is best effort; own visible windows are also hidden before capture and DWM is flushed. This is not a confidentiality guarantee against other tools. Those native behaviors require the checks in TESTING.md.
 - Selection coordinates are physical pixels; editor coordinates are source pixels. Strokes scale with image zoom; resizing object geometry retains its stroke width. Resizing text changes font size. Exports use crop pixel dimensions at 96 DPI, without source metadata/layers/thumbnails.
 - Redaction is opaque black and rendered last. Original pixels remain in the in-memory source and undo history until references are released. No forensic RAM erasure or OS clipboard-history deletion is promised. Pin copies are independently retained until closed.
