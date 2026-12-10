@@ -371,8 +371,9 @@ public sealed class EditorWindow : Window
         _surface.LostMouseCapture += (_, _) => { if (_gesture != Gesture.None) CancelGesture(); };
         _scroll.PreviewMouseWheel += (_, e) =>
         {
-            if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
-            SetZoom(_zoom * (e.Delta > 0 ? 1.25 : 0.8));
+            if ((Keyboard.Modifiers & ModifierKeys.Control) != 0) SetZoom(_zoom * (e.Delta > 0 ? 1.25 : 0.8), e.GetPosition(_scroll));
+            else if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) _scroll.ScrollToHorizontalOffset(_scroll.HorizontalOffset - e.Delta);
+            else return;
             e.Handled = true;
         };
         PreviewKeyDown += OnKeyDown;
@@ -887,19 +888,22 @@ public sealed class EditorWindow : Window
         ResizeSurface();
     }
 
-    private void SetZoom(double zoom)
+    /// <summary>Keeps the image point under <paramref name="anchor"/> (scroll-viewer coordinates; default: viewport center) in place.</summary>
+    private void SetZoom(double zoom, Point? anchor = null)
     {
         CancelGesture();
         _fit = false;
         double oldZoom = _zoom;
-        double centerX = (_scroll.HorizontalOffset + _scroll.ViewportWidth / 2) / oldZoom;
-        double centerY = (_scroll.VerticalOffset + _scroll.ViewportHeight / 2) / oldZoom;
+        Point view = anchor ?? new Point(_scroll.ViewportWidth / 2, _scroll.ViewportHeight / 2);
+        Point onSurface = _scroll.TranslatePoint(view, _surface);
         double dpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
         _zoom = DipZoom(zoom * dpiScale, dpiScale);
         ResizeSurface();
         _scroll.UpdateLayout();
-        _scroll.ScrollToHorizontalOffset(centerX * _zoom - _scroll.ViewportWidth / 2);
-        _scroll.ScrollToVerticalOffset(centerY * _zoom - _scroll.ViewportHeight / 2);
+        // Measure where that image point landed after layout, so margins and centering need no arithmetic here.
+        Point landed = _surface.TranslatePoint(new Point(onSurface.X / oldZoom * _zoom, onSurface.Y / oldZoom * _zoom), _scroll);
+        _scroll.ScrollToHorizontalOffset(_scroll.HorizontalOffset + landed.X - view.X);
+        _scroll.ScrollToVerticalOffset(_scroll.VerticalOffset + landed.Y - view.Y);
         ShowStatus();
     }
 
