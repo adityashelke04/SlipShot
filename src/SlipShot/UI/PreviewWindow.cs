@@ -35,7 +35,7 @@ internal sealed class PreviewWindow : Window
     internal bool IsDragging => dragging;
 
     internal PreviewWindow(BitmapSource image, CaptureMonitor monitor, int seconds, Action edit, Func<Task> copy,
-        Func<Task<bool>> save, Action pin, Action<DependencyObject, BitmapSource>? drag = null,EditDocument? document=null,Action? openLocation=null)
+        Func<Task<bool>> save, Action pin, Action<DependencyObject, BitmapSource>? drag = null,EditDocument? document=null,Action? openLocation=null,string? status=null)
     {
         this.monitor = monitor;
         previewDuration = TimeSpan.FromSeconds(seconds);
@@ -95,7 +95,7 @@ internal sealed class PreviewWindow : Window
         var metadata = new Grid();
         metadata.ColumnDefinitions.Add(new ColumnDefinition());
         metadata.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        TextBlock hint = Theme.Text("Drag image to another app", 11, true);
+        TextBlock hint = Theme.Text(status ?? "Drag image to another app", 11, true);
         hint.TextWrapping = TextWrapping.NoWrap;
         hint.TextTrimming = TextTrimming.CharacterEllipsis;
         hint.ToolTip = imageButton.ToolTip;

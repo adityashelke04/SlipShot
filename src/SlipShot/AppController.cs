@@ -118,18 +118,19 @@ internal sealed class AppController : IDisposable
             pending=capture.CaptureAsync(monitor,cancel.Token);
             BitmapSource frame=await pending.WaitAsync(TimeSpan.FromSeconds(3),cancel.Token);
             if(disposed||!captureGate.IsCurrent(generation))return;
+            var intent=CaptureIntent.Preview;
             if(!repeat)
             {
-                overlay=new SelectionWindow(frame,monitor);
+                var window=new SelectionWindow(frame,monitor);overlay=window;
                 var selected=new TaskCompletionSource<Int32Rect?>(TaskCreationOptions.RunContinuationsAsynchronously);
-                overlay.Closed+=(_,_)=>selected.TrySetResult(overlay?.Selection);
-                overlay.Show();
+                window.Closed+=(_,_)=>selected.TrySetResult(window.Selection);
+                window.Show();
                 Int32Rect? rect=await selected.Task;
-                overlay=null;
+                overlay=null;intent=window.Intent;
                 if(rect is null||cancel.IsCancellationRequested||!captureGate.IsCurrent(generation))return;
                 reused=rect.Value;lastRegion=(monitor,reused);
             }
-            await DeliverAsync(frame,reused,monitor);
+            await DeliverAsync(frame,reused,monitor,intent);
         }
         catch(TimeoutException) {cancel.Cancel();captureGate.Cancel();Notify("Capture timed out. Try again after the display is responsive, or use borderless/windowed mode.");}
         catch(OperationCanceledException) { }
@@ -151,7 +152,7 @@ internal sealed class AppController : IDisposable
         }
     }
 
-    private async Task DeliverAsync(BitmapSource frame,Int32Rect rect,CaptureMonitor monitor)
+    private async Task DeliverAsync(BitmapSource frame,Int32Rect rect,CaptureMonitor monitor,CaptureIntent intent)
     {
         // Copy pixels into a detached bitmap: CroppedBitmap alone would retain the whole monitor frame.
         var crop=new CroppedBitmap(frame,rect);
@@ -160,16 +161,22 @@ internal sealed class AppController : IDisposable
         var image=BitmapSource.Create(rect.Width,rect.Height,96,96,PixelFormats.Bgra32,null,pixels,stride);image.Freeze();
         var captured=new Captured(image,monitor);latest=captured;
         RetirePreview();queue.Replace(captured);
-        if(settings.AutoCopy) await PreviewCopyAsync(image);
+        // Edit and Pin show their own window instead of the card; the card stays if they are refused.
+        if(intent==CaptureIntent.Edit&&OpenEditor(captured)){queue.Clear();return;}
+        if(intent==CaptureIntent.Pin)
+        {try {Pin(image);queue.Clear();return;}catch(InvalidOperationException ex){Notify(ex.Message);}}
+        if((settings.AutoCopy||intent==CaptureIntent.Copy)&&await PreviewCopyAsync(image))captured.Hint="Copied · Ctrl+V to paste";
+        if(intent==CaptureIntent.Save&&await SaveAsync(captured.Document))captured.Hint="Saved as "+Path.GetFileName(captured.Document.SavedPath);
     }
 
     private void ShowPreview()
     {
         if(disposed||exitRequested||captureGate.IsBusy||preview is not null||queue.Current is not Captured shot)return;
         ImageFiles.RefreshSavedState(shot.Document);
+        string? hint=shot.Hint;shot.Hint=null; // Show an intent's result once, not again on reopen.
         var card=new PreviewWindow(shot.Image,shot.Monitor,settings.PreviewSeconds,
             ()=>OpenEditor(shot),()=>CopyAsync(new EditDocument(shot.Image)),
-            ()=>SaveAsync(shot.Document),()=> {try {Pin(shot.Image);}catch(InvalidOperationException ex){Notify(ex.Message);} },DragImage,shot.Document,()=>CaptureFolder.Open(settings.SaveDirectory));
+            ()=>SaveAsync(shot.Document),()=> {try {Pin(shot.Image);}catch(InvalidOperationException ex){Notify(ex.Message);} },DragImage,shot.Document,()=>CaptureFolder.Open(settings.SaveDirectory),hint);
         preview=card;
         card.Closed+=(_,_)=> {if(!ReferenceEquals(preview,card))return;preview=null;if(!suppressAdvance)queue.Clear();};
         card.Show();
@@ -206,19 +213,19 @@ internal sealed class AppController : IDisposable
         }
     }
 
-    private void OpenEditor(Captured shot)
+    private bool OpenEditor(Captured shot)
     {
         ImageFiles.RefreshSavedState(shot.Document);
         var existing=documents.FirstOrDefault(pair=>ReferenceEquals(pair.Value.Source,shot.Image)).Key;
-        if(existing is not null){existing.Activate();preview?.Dismiss();return;}
-        if(editors.Count>=3){Notify("Three editors are already open. Close one before editing another capture.");return;}
+        if(existing is not null){existing.Activate();preview?.Dismiss();return true;}
+        if(editors.Count>=3){Notify("Three editors are already open. Close one before editing another capture.");return false;}
         var document=shot.Document.Fork();
         var editor=new EditorWindow(document,SaveAsync,CopyAsync,Pin,SaveAsAsync);
         editors.Add(editor);documents.Add(editor,document);
         editor.SourceInitialized+=(_,_)=>Native.Protect(editor,false);
         editor.Closed+=(_,_)=> {editors.Remove(editor);documents.Remove(editor);if(exitRequested)app.Dispatcher.BeginInvoke(new Action(TryExit));};
         editor.Show();editor.Activate(); // Explicit Edit interaction only.
-        preview?.Dismiss();
+        preview?.Dismiss();return true;
     }
     private void Pin(BitmapSource image)
     {
@@ -234,8 +241,8 @@ internal sealed class AppController : IDisposable
         try {await ClipboardWriter.CopyAsync(DocumentRenderer.Render(document),new WindowsClipboardSink(),request.Token);Notify("Image copied.");}
         finally {if(ReferenceEquals(copyRequest,request))copyRequest=null;}
     }
-    private async Task PreviewCopyAsync(BitmapSource image)
-    {try {await CopyAsync(new EditDocument(image));}catch(OperationCanceledException){}catch(Exception ex) when(IsExpected(ex)){Notify("Capture is ready, but automatic copy failed. Use Copy on the preview to retry.");}}
+    private async Task<bool> PreviewCopyAsync(BitmapSource image)
+    {try {await CopyAsync(new EditDocument(image));return true;}catch(OperationCanceledException){}catch(Exception ex) when(IsExpected(ex)){Notify("Capture is ready, but copying failed. Use Copy on the preview to retry.");}return false;}
     private Task<bool> SaveAsync(EditDocument document)
     {
         ImageFiles.RefreshSavedState(document);
@@ -318,5 +325,5 @@ internal sealed class AppController : IDisposable
         suppressAdvance=true;preview?.Close();overlay?.Close();foreach(var pin in pins.ToArray())pin.Close();queue.Clear();latest=null;lifetime.Dispose();
     }
     private sealed record Captured(BitmapSource Image,CaptureMonitor Monitor)
-    {public EditDocument Document {get;}=new(Image);}
+    {public EditDocument Document {get;}=new(Image);public string? Hint {get;set;}}
 }

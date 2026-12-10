@@ -17,6 +17,7 @@ internal sealed class SelectionWindow : Window
     private Point? anchor;
     private Point endpoint;
     public Int32Rect? Selection { get; private set; }
+    public CaptureIntent Intent { get; private set; }
     internal SelectionWindow(BitmapSource frame,CaptureMonitor monitor)
     {
         this.monitor=monitor;
@@ -35,7 +36,7 @@ internal sealed class SelectionWindow : Window
             // Repaint only when the source pixel under the pointer changes; 4K frames make every render costly.
             else if(surface.Pointer is not { } old || (int)old.X!=(int)p.X || (int)old.Y!=(int)p.Y) { surface.Pointer=p; surface.InvalidateVisual(); }
         };
-        MouseLeftButtonUp+=(_,e)=> { if(anchor.HasValue) { endpoint=PixelPoint(e.GetPosition(surface)); Finish(); } };
+        MouseLeftButtonUp+=(_,e)=> { if(anchor.HasValue) { endpoint=PixelPoint(e.GetPosition(surface)); Intent=CaptureIntents.FromRelease(Keyboard.Modifiers); Finish(); } };
         LostMouseCapture+=(_,_)=> { if(IsVisible) { anchor=null; surface.Selection=Rect.Empty; surface.InvalidateVisual(); } };
         KeyDown+=Keys;
         Deactivated+=(_,_)=> { if(IsVisible) Close(); };
@@ -57,9 +58,10 @@ internal sealed class SelectionWindow : Window
     {
         if(e.Key==Key.Escape) { Close(); e.Handled=true; return; }
         int w=surface.Frame.PixelWidth,h=surface.Frame.PixelHeight;
-        if(!anchor.HasValue && e.Key is Key.Enter or Key.F) { SelectAll(); e.Handled=true; return; }
+        // Intent keys finish at any time: mid-drag, in keyboard mode, or with no anchor (whole monitor).
+        if(CaptureIntents.FromKey(e.Key,Keyboard.Modifiers) is { } intent) { Intent=intent; if(anchor.HasValue) Finish(); else SelectAll(); e.Handled=true; return; }
+        if(!anchor.HasValue && e.Key==Key.F) { Intent=CaptureIntent.Preview; SelectAll(); e.Handled=true; return; }
         if(e.Key==Key.Space && !anchor.HasValue) { anchor=surface.Pointer??new Point(w/2d,h/2d); endpoint=anchor.Value; Update(); e.Handled=true; return; }
-        if(e.Key==Key.Enter) { Finish(); e.Handled=true; return; }
         int step=(Keyboard.Modifiers&ModifierKeys.Shift)!=0?10:1;
         Vector move=e.Key switch { Key.Left=>new(-step,0),Key.Right=>new(step,0),Key.Up=>new(0,-step),Key.Down=>new(0,step),_=>default };
         if(move==default) return;
@@ -87,7 +89,7 @@ internal sealed class SelectionWindow : Window
                 dc.DrawGeometry(shade,null,new CombinedGeometry(GeometryCombineMode.Exclude,new RectangleGeometry(viewport),new RectangleGeometry(selected)));
                 dc.DrawRectangle(null,new Pen(Brushes.White,1),selected);
             }
-            string label=Selection.IsEmpty?"Drag a region · Enter, F or double-click captures the whole monitor · Esc cancels\nKeyboard: arrows move, Space starts, arrows adjust, Enter captures":$"{Math.Ceiling(Selection.Width):0} × {Math.Ceiling(Selection.Height):0} px · Release to capture · Esc cancels";
+            string label=Selection.IsEmpty?"Drag a region · Enter, F or double-click captures the whole monitor · Esc cancels\nKeyboard: arrows move, Space starts, arrows adjust, Enter captures\nCtrl+C copy · Ctrl+S save · Ctrl+E edit · Ctrl+P pin · Ctrl+release copies, Shift+release edits":$"{Math.Ceiling(Selection.Width):0} × {Math.Ceiling(Selection.Height):0} px · Release or Enter to capture · Esc cancels\nCtrl+C copy · Ctrl+S save · Ctrl+E edit · Ctrl+P pin";
             var text=Text(label);
             var panel=new SolidColorBrush(Color.FromArgb(240,20,20,19));
             double x=Math.Max(12,(ActualWidth-text.Width)/2),y=24;
