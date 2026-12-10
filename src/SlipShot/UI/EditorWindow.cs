@@ -189,6 +189,7 @@ public sealed class EditorWindow : Window
         statusBorder.SetResourceReference(Border.BorderBrushProperty, "Border");
         _status.TextTrimming = TextTrimming.CharacterEllipsis;
         _status.TextWrapping = TextWrapping.NoWrap;
+        AutomationProperties.SetLiveSetting(_status, AutomationLiveSetting.Polite);
         statusBorder.Child = _status;
         DockPanel.SetDock(statusBorder, Dock.Bottom);
         root.Children.Add(statusBorder);
@@ -684,8 +685,7 @@ public sealed class EditorWindow : Window
             if (_handle >= 0) { _original = Selected; _gesture = Gesture.Resize; }
             else
             {
-                _original = _document.State.Annotations.OrderBy(a => a.Kind == ToolKind.Redaction ? 1 : 0)
-                    .LastOrDefault(a => GeometryUtil.HitTest(a, _start, 6 / _zoom));
+                _original = AnnotationAt(_start);
                 _selectedId = _original?.Id;
                 if (_original is not null) _gesture = Gesture.Move;
                 if (e.ClickCount == 2 && _original?.Kind == ToolKind.Text) { _gesture = Gesture.None; FocusText(); }
@@ -722,6 +722,10 @@ public sealed class EditorWindow : Window
         e.Handled = true;
     }
 
+    // Redactions render above everything, so they also win hit tests.
+    private Annotation? AnnotationAt(Point point) => _document.State.Annotations.OrderBy(a => a.Kind == ToolKind.Redaction ? 1 : 0)
+        .LastOrDefault(a => GeometryUtil.HitTest(a, point, 6 / _zoom));
+
     private bool CanAddAnnotation()
     {
         if (_document.State.Annotations.Count < 1000) return true;
@@ -738,10 +742,12 @@ public sealed class EditorWindow : Window
     {
         if (_gesture == Gesture.None)
         {
-            if (_tool == ToolKind.Select && Selected is { } selected)
+            if (_tool == ToolKind.Select)
             {
-                int handle = HandleAt(selected.Bounds, ImagePoint(e));
-                _surface.Cursor = handle switch { 0 or 4 => Cursors.SizeNWSE, 2 or 6 => Cursors.SizeNESW, 1 or 5 => Cursors.SizeNS, 3 or 7 => Cursors.SizeWE, _ => Cursors.Arrow };
+                var point = ImagePoint(e);
+                int handle = Selected is { } selected ? HandleAt(selected.Bounds, point) : -1;
+                _surface.Cursor = handle switch { 0 or 4 => Cursors.SizeNWSE, 2 or 6 => Cursors.SizeNESW, 1 or 5 => Cursors.SizeNS, 3 or 7 => Cursors.SizeWE,
+                    _ => AnnotationAt(point) is null ? Cursors.Arrow : Cursors.SizeAll };
             }
             return;
         }
@@ -966,7 +972,9 @@ public sealed class EditorWindow : Window
         bool shift = (modifiers & ModifierKeys.Shift) != 0;
         if (e.Key == Key.Escape)
         {
-            if (_gesture != Gesture.None) CancelGesture(); else { _selectedId = null; RefreshLayers(); RefreshProperties(); _surface.InvalidateVisual(); }
+            if (_gesture != Gesture.None) CancelGesture();
+            else if (_selectedId is null && _tool != ToolKind.Select) ChooseTool(ToolKind.Select);
+            else { _selectedId = null; RefreshLayers(); RefreshProperties(); _surface.InvalidateVisual(); }
             ShowStatus();
         }
         else if (ctrl)
