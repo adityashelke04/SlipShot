@@ -218,6 +218,8 @@ internal sealed class PreviewWindow : Window
         };
 
         SourceInitialized += (_, _) => Native.Protect(this, true);
+        // WPF rescales from the top-left on a DPI change; re-anchor to the bottom-left stack slot.
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() => Place(placedOffset)));
         Loaded += (_, _) =>
         {
             Place();
@@ -271,12 +273,14 @@ internal sealed class PreviewWindow : Window
         }
     }
 
+    private double placedOffset;
     internal IntPtr Monitor => monitor.Handle;
     internal double Scale => monitor.Scale;
 
     // Returns the placed physical height so the controller can stack older cards above this one.
     internal double Place(double offset = 0)
     {
+        placedOffset = offset;
         Rect rect = PreviewStack.Bounds(new Rect(monitor.Work.Left, monitor.Work.Top, monitor.Work.Width, monitor.Work.Height), monitor.Scale, new Size(ActualWidth, ActualHeight), offset);
         Native.Place(this, new Native.RectI { Left = (int)rect.Left, Top = (int)rect.Top, Right = (int)rect.Right, Bottom = (int)rect.Bottom });
         return rect.Height;
