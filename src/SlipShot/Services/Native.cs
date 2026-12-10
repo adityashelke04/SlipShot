@@ -50,6 +50,8 @@ internal static class Native
         {
             if(!IsWindowVisible(h)||IsIconic(h)||GetWindowThreadProcessId(h,out var process)==0||process==self) return true;
             if(DwmGetWindowAttribute(h,14,out int cloaked,sizeof(int))==0&&cloaked!=0) return true;
+            // Click-through (WS_EX_TRANSPARENT) windows, such as GPU/game overlays, are not something a user can point at.
+            if(((long)GetWindowLongPtr(h,-20)&0x20)!=0) return true;
             if(new string(name,0,Math.Max(0,GetClassName(h,name,name.Length))) is "Progman" or "WorkerW") return true;
             if(DwmGetWindowAttribute(h,9,out RectI r,Marshal.SizeOf<RectI>())!=0&&!GetWindowRect(h,out r)) return true;
             if(r.Width>0&&r.Height>0) list.Add(new Int32Rect(r.Left,r.Top,r.Width,r.Height));
