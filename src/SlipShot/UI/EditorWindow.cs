@@ -375,6 +375,7 @@ public sealed class EditorWindow : Window
         _surface.MouseDown += OnMouseDown;
         _surface.MouseMove += OnMouseMove;
         _surface.MouseUp += OnMouseUp;
+        _surface.MouseRightButtonUp += OnContextMenu;
         _surface.LostMouseCapture += (_, _) => { if (_gesture != Gesture.None) CancelGesture(); };
         _scroll.PreviewMouseWheel += (_, e) =>
         {
@@ -636,9 +637,49 @@ public sealed class EditorWindow : Window
     {
         if (_busy || _selectedId is null) return;
         CancelGesture();
-        var remaining = _document.State.Annotations.Where(a => a.Id != _selectedId).ToArray();
+        var remaining = EditorMath.Remove(_document.State.Annotations, _selectedId.Value);
         _selectedId = null;
         Commit(new DocumentState(_document.State.Crop, remaining));
+    }
+
+    private void DuplicateSelected()
+    {
+        if (_busy || Selected is not { } selected || !CanAddAnnotation()) return;
+        CancelGesture();
+        var copy = EditorMath.Duplicate(selected, _document.State.Annotations);
+        _selectedId = copy.Id;
+        Commit(new DocumentState(_document.State.Crop, _document.State.Annotations.Append(copy).ToArray()));
+    }
+
+    private void ReorderSelected(bool toFront)
+    {
+        if (_busy || _selectedId is not { } id) return;
+        CancelGesture();
+        var reordered = EditorMath.Reorder(_document.State.Annotations, id, toFront);
+        if (!reordered.SequenceEqual(_document.State.Annotations)) Commit(new DocumentState(_document.State.Crop, reordered));
+    }
+
+    private void OnContextMenu(object sender, MouseButtonEventArgs e)
+    {
+        if (_busy || _gesture != Gesture.None || AnnotationAt(ImagePoint(e)) is not { } hit) return;
+        _selectedId = hit.Id;
+        _tool = ToolKind.Select;
+        RefreshLayers();
+        RefreshProperties();
+        _surface.InvalidateVisual();
+        var menu = new ContextMenu { PlacementTarget = _surface };
+        foreach (var (header, keys, action) in new (string, string, Action)[]
+        {
+            ("Delete", "Delete", DeleteSelected), ("Duplicate", "Ctrl+D", DuplicateSelected),
+            ("Bring to front", "", () => ReorderSelected(true)), ("Send to back", "", () => ReorderSelected(false))
+        })
+        {
+            var item = new MenuItem { Header = header, InputGestureText = keys };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+        e.Handled = true;
     }
 
     private bool Commit(DocumentState state)
@@ -983,6 +1024,7 @@ public sealed class EditorWindow : Window
             {
                 case Key.S: _ = SaveAsync(shift); break;
                 case Key.C: _ = CopyAsync(); break;
+                case Key.D: DuplicateSelected(); break;
                 case Key.Z: CancelGesture(); if (shift) _document.Redo(); else _document.Undo(); break;
                 case Key.Y: CancelGesture(); _document.Redo(); break;
                 case Key.D0: case Key.NumPad0: FitImage(); break;

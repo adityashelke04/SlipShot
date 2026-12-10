@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -73,5 +74,45 @@ public sealed class EditorUxTests
     {
         Assert.That(EditorMath.LockAxis(new Vector(12, -5)), Is.EqualTo(new Vector(12, 0)));
         Assert.That(EditorMath.LockAxis(new Vector(3, -9)), Is.EqualTo(new Vector(0, -9)));
+    }
+
+    private static Annotation Step(int number) => new(Guid.NewGuid(), ToolKind.Step, new Rect(number * 40, 10, 36, 36), Colors.Red, 4, Number: number);
+
+    [Test]
+    public void Deleting_a_step_renumbers_only_later_steps()
+    {
+        var box = new Annotation(Guid.NewGuid(), ToolKind.Rectangle, new Rect(1, 1, 5, 5), Colors.Red, 4, Number: 9);
+        var steps = new[] { Step(1), box, Step(2), Step(3) };
+        var result = EditorMath.Remove(steps, steps[2].Id);
+        Assert.That(result, Has.Length.EqualTo(3));
+        Assert.That(new[] { result[0].Number, result[1].Number, result[2].Number }, Is.EqualTo(new[] { 1, 9, 2 }));
+        Assert.That(EditorMath.Remove(steps, box.Id).Select(a => a.Number), Is.EqualTo(new[] { 1, 2, 3 }));
+    }
+
+    [Test]
+    public void Duplicate_offsets_points_and_gives_steps_the_next_number()
+    {
+        var line = new Annotation(Guid.NewGuid(), ToolKind.Line, new Rect(0, 0, 10, 10), Colors.Red, 4, Points: new[] { new Point(0, 0), new Point(10, 10) });
+        var copy = EditorMath.Duplicate(line, new[] { line });
+        Assert.That(copy.Id, Is.Not.EqualTo(line.Id));
+        Assert.That(copy.Bounds, Is.EqualTo(new Rect(12, 12, 10, 10)));
+        Assert.That(copy.Points![1], Is.EqualTo(new Point(22, 22)));
+        var steps = new[] { Step(1), Step(4) };
+        Assert.That(EditorMath.Duplicate(steps[0], steps).Number, Is.EqualTo(5));
+    }
+
+    [Test]
+    public void Sending_a_redaction_to_back_keeps_it_opaque_on_top()
+    {
+        var redaction = new Annotation(Guid.NewGuid(), ToolKind.Redaction, new Rect(10, 10, 20, 20), Colors.Black, 4);
+        var box = new Annotation(Guid.NewGuid(), ToolKind.Rectangle, new Rect(10, 10, 20, 20), Colors.Red, 4, Filled: true);
+        var ordered = EditorMath.Reorder(new[] { box, redaction }, redaction.Id, toFront: false);
+        Assert.That(ordered[0], Is.SameAs(redaction));
+        Assert.That(EditorMath.Reorder(ordered, redaction.Id, toFront: true)[1], Is.SameAs(redaction));
+        var document = new EditDocument(CoreTests.Image());
+        document.Commit(new DocumentState(document.State.Crop, ordered));
+        var pixel = new byte[4];
+        DocumentRenderer.Render(document).CopyPixels(new Int32Rect(20, 20, 1, 1), pixel, 4, 0);
+        Assert.That(pixel[2], Is.LessThan(20), "The redaction must still cover the box.");
     }
 }
