@@ -13,7 +13,11 @@ internal static class Program
     {
         // Share the legacy mutex so an older build cannot capture concurrently.
         using var instance=new Mutex(true,@"Local\LeftShot.Portable.0.1",out bool created);
-        if(!created) return 0;
+        if(!created)
+        {
+            MessageBox.Show("SlipShot is already running. Find it in the notification area (tray) near the clock.","SlipShot",MessageBoxButton.OK,MessageBoxImage.Information);
+            return 0;
+        }
         // Also needed for the SDK-less DLL entry point, whose host manifest belongs to dotnet.
         Native.SetProcessDpiAwarenessContext(new IntPtr(-4));
         var crashes=new CrashLog(Path.Combine(AppContext.BaseDirectory,"data","crash.log"));
