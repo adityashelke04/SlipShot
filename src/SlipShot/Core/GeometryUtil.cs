@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Windows;
+using System.Windows.Media;
 
 namespace SlipShot.Core;
 
@@ -47,6 +48,31 @@ public static class GeometryUtil
     }
 
     private static bool Finite(Point point) => double.IsFinite(point.X) && double.IsFinite(point.Y);
+
+    // Round a fractional pixel selection outward so touched edge pixels are kept.
+    public static Int32Rect ToPixelRect(Rect r)
+    {
+        int left = (int)Math.Floor(r.Left), top = (int)Math.Floor(r.Top), right = (int)Math.Ceiling(r.Right), bottom = (int)Math.Ceiling(r.Bottom);
+        return new Int32Rect(left, top, right - left, bottom - top);
+    }
+
+    // The size x size patch centred on (x, y), clipped to the frame; callers offset by the clipped amount to keep (x, y) centred.
+    public static Int32Rect LoupeSource(int x, int y, int size, int width, int height)
+    {
+        int left = Math.Max(0, x - size / 2), top = Math.Max(0, y - size / 2);
+        int right = Math.Min(width, x - size / 2 + size), bottom = Math.Min(height, y - size / 2 + size);
+        return new Int32Rect(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top));
+    }
+
+    // Below-right of the cursor, flipping to the other side of each axis that would overflow the viewport.
+    public static Point LoupePlacement(Point cursor, Size box, Size viewport, double gap)
+    {
+        double x = cursor.X + gap + box.Width <= viewport.Width ? cursor.X + gap : cursor.X - gap - box.Width;
+        double y = cursor.Y + gap + box.Height <= viewport.Height ? cursor.Y + gap : cursor.Y - gap - box.Height;
+        return new Point(Math.Max(0, x), Math.Max(0, y));
+    }
+
+    public static string HexColor(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
 
     public static bool HitTest(Annotation annotation, Point point, double tolerance)
     {

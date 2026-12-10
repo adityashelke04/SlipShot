@@ -27,8 +27,14 @@ internal sealed class SelectionWindow : Window
         surface=new SelectionSurface(frame); Content=surface;
         SourceInitialized+=(_,_)=> { Native.Place(this,monitor.Bounds); HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(Messages); };
         Loaded+=(_,_)=> { Native.Place(this,monitor.Bounds); Focus(); };
-        MouseLeftButtonDown+=(_,e)=> { anchor=PixelPoint(e.GetPosition(surface)); endpoint=anchor.Value; CaptureMouse(); Update(); };
-        MouseMove+=(_,e)=> { if(anchor.HasValue && IsMouseCaptured) { endpoint=PixelPoint(e.GetPosition(surface)); Update(); } };
+        MouseLeftButtonDown+=(_,e)=> { if(e.ClickCount==2) { SelectAll(); return; } anchor=PixelPoint(e.GetPosition(surface)); endpoint=anchor.Value; CaptureMouse(); Update(); };
+        MouseMove+=(_,e)=>
+        {
+            var p=PixelPoint(e.GetPosition(surface));
+            if(anchor.HasValue && IsMouseCaptured) { endpoint=p; Update(); }
+            // Repaint only when the source pixel under the pointer changes; 4K frames make every render costly.
+            else if(surface.Pointer is not { } old || (int)old.X!=(int)p.X || (int)old.Y!=(int)p.Y) { surface.Pointer=p; surface.InvalidateVisual(); }
+        };
         MouseLeftButtonUp+=(_,e)=> { if(anchor.HasValue) { endpoint=PixelPoint(e.GetPosition(surface)); Finish(); } };
         LostMouseCapture+=(_,_)=> { if(IsVisible) { anchor=null; surface.Selection=Rect.Empty; surface.InvalidateVisual(); } };
         KeyDown+=Keys;
@@ -39,27 +45,36 @@ internal sealed class SelectionWindow : Window
     // Map through the rendered surface size, not the nominal monitor scale, to keep
     // selection coordinates aligned with the displayed frame after WPF layout.
     private Point PixelPoint(Point point) => new(Math.Clamp(point.X/Math.Max(1,surface.ActualWidth)*surface.Frame.PixelWidth,0,surface.Frame.PixelWidth),Math.Clamp(point.Y/Math.Max(1,surface.ActualHeight)*surface.Frame.PixelHeight,0,surface.Frame.PixelHeight));
-    private void Update() { surface.Selection=GeometryUtil.Normalize(anchor!.Value,endpoint,new Rect(0,0,surface.Frame.PixelWidth,surface.Frame.PixelHeight)); surface.InvalidateVisual(); }
+    private void Update() { surface.Selection=GeometryUtil.Normalize(anchor!.Value,endpoint,new Rect(0,0,surface.Frame.PixelWidth,surface.Frame.PixelHeight)); surface.Pointer=endpoint; surface.InvalidateVisual(); }
     private void Finish()
     {
         Update(); var r=surface.Selection;
         if(r.IsEmpty || r.Width<1 || r.Height<1) { anchor=null; ReleaseMouseCapture(); return; }
-        int left=(int)Math.Floor(r.Left),top=(int)Math.Floor(r.Top),right=(int)Math.Ceiling(r.Right),bottom=(int)Math.Ceiling(r.Bottom);
-        Selection=new Int32Rect(left,top,right-left,bottom-top); Close();
+        Selection=GeometryUtil.ToPixelRect(r); Close();
     }
+    private void SelectAll() { anchor=new Point(0,0); endpoint=new Point(surface.Frame.PixelWidth,surface.Frame.PixelHeight); Finish(); }
     private void Keys(object sender,KeyEventArgs e)
     {
         if(e.Key==Key.Escape) { Close(); e.Handled=true; return; }
-        if(e.Key==Key.Space && !anchor.HasValue) { anchor=new Point(surface.Frame.PixelWidth/2d,surface.Frame.PixelHeight/2d); endpoint=anchor.Value; Update(); e.Handled=true; return; }
-        if(!anchor.HasValue) return;
+        int w=surface.Frame.PixelWidth,h=surface.Frame.PixelHeight;
+        if(!anchor.HasValue && e.Key is Key.Enter or Key.F) { SelectAll(); e.Handled=true; return; }
+        if(e.Key==Key.Space && !anchor.HasValue) { anchor=surface.Pointer??new Point(w/2d,h/2d); endpoint=anchor.Value; Update(); e.Handled=true; return; }
+        if(e.Key==Key.Enter) { Finish(); e.Handled=true; return; }
         int step=(Keyboard.Modifiers&ModifierKeys.Shift)!=0?10:1;
-        switch(e.Key) { case Key.Left: endpoint.X-=step; break; case Key.Right:endpoint.X+=step;break;case Key.Up:endpoint.Y-=step;break;case Key.Down:endpoint.Y+=step;break;case Key.Enter:Finish();e.Handled=true;return;default:return; }
-        endpoint.X=Math.Clamp(endpoint.X,0,surface.Frame.PixelWidth); endpoint.Y=Math.Clamp(endpoint.Y,0,surface.Frame.PixelHeight); Update(); e.Handled=true;
+        Vector move=e.Key switch { Key.Left=>new(-step,0),Key.Right=>new(step,0),Key.Up=>new(0,-step),Key.Down=>new(0,step),_=>default };
+        if(move==default) return;
+        // No anchor yet: arrows move the virtual crosshair that Space anchors at.
+        var p=(anchor.HasValue?endpoint:surface.Pointer??new Point(w/2d,h/2d))+move; p=new Point(Math.Clamp(p.X,0,w),Math.Clamp(p.Y,0,h));
+        if(anchor.HasValue) { endpoint=p; Update(); } else { surface.Pointer=p; surface.InvalidateVisual(); }
+        e.Handled=true;
     }
     private sealed class SelectionSurface(BitmapSource frame) : FrameworkElement
     {
+        private const int Patch=11; private const double Lens=121;
+        private BitmapSource? bgra;
         internal BitmapSource Frame=>frame;
         internal Rect Selection=Rect.Empty;
+        internal Point? Pointer;
         protected override void OnRender(DrawingContext dc)
         {
             var viewport=new Rect(0,0,ActualWidth,ActualHeight);
@@ -72,11 +87,30 @@ internal sealed class SelectionWindow : Window
                 dc.DrawGeometry(shade,null,new CombinedGeometry(GeometryCombineMode.Exclude,new RectangleGeometry(viewport),new RectangleGeometry(selected)));
                 dc.DrawRectangle(null,new Pen(Brushes.White,1),selected);
             }
-            string label=Selection.IsEmpty?"Drag a region · Esc cancels · This monitor only\nKeyboard: Space starts, arrows adjust, Enter captures":$"{Math.Ceiling(Selection.Width):0} × {Math.Ceiling(Selection.Height):0} px · Release to capture · Esc cancels";
-            var text=new FormattedText(label,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),14,Brushes.White,VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            string label=Selection.IsEmpty?"Drag a region · Enter, F or double-click captures the whole monitor · Esc cancels\nKeyboard: arrows move, Space starts, arrows adjust, Enter captures":$"{Math.Ceiling(Selection.Width):0} × {Math.Ceiling(Selection.Height):0} px · Release to capture · Esc cancels";
+            var text=Text(label);
+            var panel=new SolidColorBrush(Color.FromArgb(240,20,20,19));
             double x=Math.Max(12,(ActualWidth-text.Width)/2),y=24;
-            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(240,20,20,19)),null,new Rect(x-12,y-8,text.Width+24,text.Height+16),8,8);
+            dc.DrawRoundedRectangle(panel,null,new Rect(x-12,y-8,text.Width+24,text.Height+16),8,8);
             dc.DrawText(text,new Point(x,y));
+            if(Pointer is not { } p) return;
+            int px=Math.Min((int)p.X,frame.PixelWidth-1),py=Math.Min((int)p.Y,frame.PixelHeight-1);
+            // One-pixel CopyPixels per repaint keeps memory flat instead of caching a full 4K BGRA copy.
+            var bgr=new byte[4]; new CroppedBitmap(bgra??=frame.Format==PixelFormats.Bgra32?frame:new FormatConvertedBitmap(frame,PixelFormats.Bgra32,null,0),new Int32Rect(px,py,1,1)).CopyPixels(bgr,4,0);
+            var info=Text($"{px}, {py} · {GeometryUtil.HexColor(Color.FromRgb(bgr[2],bgr[1],bgr[0]))}");
+            var box=new Size(Math.Max(Lens,info.Width+16),Lens+info.Height+12);
+            var at=GeometryUtil.LoupePlacement(new Point((px+.5)/frame.PixelWidth*ActualWidth,(py+.5)/frame.PixelHeight*ActualHeight),box,new Size(ActualWidth,ActualHeight),20);
+            var lens=new Rect(at.X+(box.Width-Lens)/2,at.Y,Lens,Lens); double cell=Lens/Patch;
+            dc.DrawRoundedRectangle(panel,null,new Rect(at,box),6,6);
+            var src=GeometryUtil.LoupeSource(px,py,Patch,frame.PixelWidth,frame.PixelHeight);
+            var zoom=new DrawingGroup(); RenderOptions.SetBitmapScalingMode(zoom,BitmapScalingMode.NearestNeighbor);
+            using(var g=zoom.Open()) g.DrawImage(new CroppedBitmap(frame,src),new Rect(lens.X+(src.X-px+Patch/2)*cell,lens.Y+(src.Y-py+Patch/2)*cell,src.Width*cell,src.Height*cell));
+            dc.DrawDrawing(zoom);
+            var center=new Rect(lens.X+Patch/2*cell,lens.Y+Patch/2*cell,cell,cell);
+            dc.DrawRectangle(null,new Pen(Brushes.Black,3),center); dc.DrawRectangle(null,new Pen(Brushes.White,1),center);
+            dc.DrawRectangle(null,new Pen(Brushes.White,1),lens);
+            dc.DrawText(info,new Point(at.X+(box.Width-info.Width)/2,lens.Bottom+6));
         }
+        private FormattedText Text(string s) => new(s,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),14,Brushes.White,VisualTreeHelper.GetDpi(this).PixelsPerDip);
     }
 }
