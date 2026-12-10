@@ -21,6 +21,17 @@ public class ReliabilityTests
         Assert.That(Directory.GetFiles(Path.GetDirectoryName(path)!),Has.Length.EqualTo(2));
     }
 
+    [Test] public void CorruptSettingsAreKeptAsBackupBeforeDefaultsApply()
+    {
+        string path=Path.Combine(root,"settings.json");var store=new SettingsStore(path);
+        File.WriteAllText(path+".corrupt","older backup");File.WriteAllText(path,"{broken");
+        Assert.That(store.Load(),Is.EqualTo(new AppSettings()));
+        Assert.That(store.LoadWarning,Does.Contain("settings.json.corrupt"));
+        Assert.That(File.Exists(path),Is.False);Assert.That(File.ReadAllText(path+".corrupt"),Is.EqualTo("{broken"));
+        store.Save(new AppSettings());
+        Assert.That(File.ReadAllText(path+".corrupt"),Is.EqualTo("{broken"));
+    }
+
     [Test] public void CrashLogSwallowsUnwritableLocation()
     {
         string blocked=Path.Combine(root,"blocked");File.WriteAllText(blocked,"file, not folder");

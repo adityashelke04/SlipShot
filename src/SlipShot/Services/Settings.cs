@@ -38,7 +38,19 @@ public sealed class SettingsStore
         }
         catch (FileNotFoundException) { return new AppSettings(); }
         catch (DirectoryNotFoundException) { return new AppSettings(); }
-        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        catch (Exception error) when (error is InvalidDataException or JsonException)
+        {
+            // Keep the unreadable file for recovery before a later Save replaces it; a locked file is left alone.
+            try
+            {
+                File.Move(path, path + ".corrupt", true);
+                LoadWarning = "Settings could not be loaded. Defaults are being used. The old file was kept as " + Path.GetFileName(path) + ".corrupt.";
+            }
+            catch (Exception move) when (move is IOException or UnauthorizedAccessException)
+            { LoadWarning = "Settings could not be loaded. Defaults are being used."; }
+            return new AppSettings();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             LoadWarning = "Settings could not be loaded. Defaults are being used.";
             return new AppSettings();
