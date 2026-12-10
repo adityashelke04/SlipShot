@@ -51,6 +51,14 @@ internal sealed class Hotkeys : IDisposable
         key=(uint)KeyInterop.VirtualKeyFromKey(parsed);
         return true;
     }
+    // Formats a pressed chord in the form TryParse accepts; null when it cannot be a SlipShot hotkey.
+    internal static string? Format(ModifierKeys modifiers, Key key)
+    {
+        // TryParse requires a modifier for every key and has no Windows-key modifier.
+        if (modifiers.HasFlag(ModifierKeys.Windows) || (modifiers & (ModifierKeys.Control|ModifierKeys.Alt|ModifierKeys.Shift)) == 0) return null;
+        if (!(key>=Key.A && key<=Key.Z) && !(key>=Key.F1 && key<=Key.F24)) return null;
+        return (modifiers.HasFlag(ModifierKeys.Control)?"Ctrl+":"")+(modifiers.HasFlag(ModifierKeys.Alt)?"Alt+":"")+(modifiers.HasFlag(ModifierKeys.Shift)?"Shift+":"")+key;
+    }
     private IntPtr Hook(IntPtr hwnd,int msg,IntPtr w,IntPtr l,ref bool handled)
     { if(msg==0x312 && w.ToInt32()==activeId) { handled=true; Invoked?.Invoke(); } return IntPtr.Zero; }
     public void Dispose() { if(activeId!=0) Native.UnregisterHotKey(source.Handle,activeId); source.RemoveHook(Hook); source.Dispose(); }
