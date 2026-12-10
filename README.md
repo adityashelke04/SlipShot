@@ -12,7 +12,7 @@ A small, local-only Windows screenshot editor. Capture a region, open the bottom
 
 [Visit the SlipShot website](https://slipshot-app.vercel.app/) for an interactive workflow preview and feature comparison.
 
-**0.2.9-preview.1 — safer drag-and-drop lifetime and local opt-in diagnostics.** See the [drag-and-drop RCA](docs/DRAG_DROP_RCA.md) for the reproduced failure, fix and verification limits. SlipShot is a provisional name, without a trademark availability claim. MIT license for original code. No BridgeShot source, binaries, branding or artwork is included.
+**0.3.0-preview.1 — faster from capture to result.** Click a window to snap to it, finish from the keyboard (Ctrl+C copy, Ctrl+S save, Ctrl+E edit, Ctrl+P pin), repeat the last region or capture after a delay, and keep up to three previews stacked. The selection overlay adds a magnifier with pixel coordinates and color. Pins zoom and fade; the editor zooms toward the pointer, constrains with Shift, edits text in place and reorders annotations. See the [changelog](CHANGELOG.md). SlipShot is a provisional name, without a trademark availability claim. MIT license for original code. No BridgeShot source, binaries, branding or artwork is included.
 
 ## App preview
 
@@ -33,7 +33,7 @@ The real WPF interface, rendered with generated demo content only. **No personal
 
 Windows 10 version 2004 or newer / Windows 11, **x64**, with the **.NET 8 Windows Desktop Runtime**. Keep all files in the portable folder together and run `SlipShot.exe`. It starts in the notification area, without an editor or capture overlay appearing automatically. Default capture shortcut: **Ctrl+Alt+S**. The tray also provides capture (its shortcut shown beside it), recent-image access, the captures folder, settings and exit; actions with nothing to act on yet are greyed out. Windows may hide the tray icon in its overflow menu.
 
-Build output: `artifacts/portable/SlipShot.exe`. Organized release: `artifacts/releases/0.2.9-preview.1/win-x64/SlipShot.exe`. Exit the previous version from its tray menu before running the new version; unsaved editors must be resolved normally. It is unsigned; Windows reputation warnings are possible. Do not disable Windows security. No installer, service, startup registration or updater is supplied.
+Build output: `artifacts/portable/SlipShot.exe`. Organized release: `artifacts/releases/0.3.0-preview.1/win-x64/SlipShot.exe`. Exit the previous version from its tray menu before running the new version; unsaved editors must be resolved normally. It is unsigned; Windows reputation warnings are possible. Do not disable Windows security. No installer, service, startup registration or updater is supplied.
 
 All preferences live in `data/settings.json` beside the executable. Put the portable folder in a location you can write. There is no screenshot history or automatic saving on capture. **Save** writes a PNG directly to **F:\SlipShot Captures** on this installation, without a dialog. It then becomes disabled **Saved**. Repeated Save/Ctrl+S for the same capture version does not write another file, including after reopening its editor. An edit enables Save again and exports a new version while preserving the previous file. Undo/redo recognizes versions already saved. Change **Quick-save folder** in Settings. **Save a copy as…** (the arrow beside Save or Ctrl+Shift+S) deliberately creates another copy or chooses JPEG/a different filename. Failed saves keep edits and allow retry; missing files are checked on reopening, activation, preview entry and Save rather than continuously polled. No existing captures are deleted by this fix.
 
@@ -42,6 +42,15 @@ The default follows the local drive hosting the app (`<drive>:\SlipShot Captures
 The small **folder box beside “Latest in tray”** opens the configured captures folder in Windows File Explorer. Its tooltip/accessibility name identifies Open file location. It works before/after saving and creates only an empty folder if needed. Once that capture is saved and the file still exists, Explorer opens with the file selected. It never saves a screenshot itself. If you change Quick-save folder in Settings, this action follows that folder. Errors stay inside the preview. Edit/Copy/Save/Pin remain the primary single-row actions.
 
 The app now embeds an original Frame-S icon in the executable, editor windows and tray, at16–256px. Its exact palette is orange`#D97757` and dark`#141413`; normal UI accents follow the same orange with contrast-safe text/focus. [Three generated logo concepts, SVG masters and audits](docs/branding/README.md) are retained for comparison. No Anthropic/Claude logo is used and no affiliation is implied.
+
+## Why SlipShot
+
+SlipShot does nothing behind your back: no upload, no automatic saving, no clipboard change unless you ask, no startup entry, and a preview that never takes focus from your game or call. Within that promise it aims to be as fast as the keyboard-driven tools:
+
+- **Capture what you mean.** Hover to snap to a window, drag a region, or press Enter for the whole monitor. A magnifier shows the exact pixel, its coordinates and color.
+- **Finish without a mouse trip.** Ctrl+C, Ctrl+S, Ctrl+E or Ctrl+P while selecting copies, saves, edits or pins directly. Releasing with Ctrl copies; with Shift, edits.
+- **Do it again.** Repeat last region and Capture after delay (3/5/10 s) live in the tray.
+- **Keep several at hand.** Up to three previews stack in the corner; pins open at real size, zoom with Ctrl+wheel and fade with the wheel.
 
 ## Everyday flow
 

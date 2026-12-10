@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0-preview.1 — 2026-12-10
+
+Faster capture-to-result workflow, informed by a comparison with ShareX, Snipaste, CleanShot X, Snipping Tool, Greenshot and Flameshot.
+
+- **Capture:** hover-to-snap window capture (click-through overlays ignored); magnifier with pixel coordinates and hex color; arrow-key crosshair; Enter/F for the whole monitor; Repeat last region and Capture after delay (3/5/10 s) in the tray.
+- **After capture:** keyboard intents in the overlay (Ctrl+C copy, Ctrl+S save, Ctrl+E edit, Ctrl+P pin; Ctrl/Shift on release); up to three stacked preview cards; saved file name shown and selected in Explorer; no tray balloon for successful copy/save.
+- **Editor:** zoom toward the pointer, Shift+wheel horizontal scroll; Shift constrains shapes, 45° lines and axis moves; text typed in place with one undo step; move cursor over annotations; right-click Delete, Duplicate (Ctrl+D), Bring to front, Send to back; steps renumber after deletion.
+- **Pins:** natural size, borderless, drag to move, Ctrl+wheel zoom, wheel opacity, double-click reset, context menu.
+- **Settings and tray:** press a shortcut to record it; Browse for the save folder; Enter saves; hotkey shown in the tray; unavailable items disabled; Open captures folder.
+- **Reliability:** unexpected UI exceptions keep editors alive and write a bounded local `data/crash.log`; sign-out is blocked while edits are unsaved; captures refuse to hide open dialogs; a failed startup hotkey is retried on Settings save; second launch explains the app is already in the tray; corrupt settings are kept as a backup; the default capture folder follows the portable drive; stale temporary exports are cleaned; all-black frames are accepted; preview cards re-anchor after DPI changes.
+
+Synthetic suite: 253 passing tests. Native desktop interaction for the new overlay, snapping, stacking, pins and editor gestures remains an attended acceptance check.
+
 ## 0.2.9-preview.1 — 2026-11-01
 
 Fixed premature deletion of drag PNGs and disposal of PNG streams when a receiving app takes the payload but reports no Copy effect. Actual payload reads now preserve the handoff; format queries alone still permit cancellation cleanup. Increased the retained-file count limit from 32 to 1024 while keeping the 256-MiB byte cap and 24-hour expiry. Added opt-in bounded local diagnostics and native COM/lifetime regressions. Synthetic native OLE tests reproduce the shipped failure and verify corrected delayed reads. Real Discord/ChatGPT upload outcomes remain a separate acceptance check. See [RCA](docs/DRAG_DROP_RCA.md).
