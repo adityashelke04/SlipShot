@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -99,6 +100,11 @@ internal sealed class PreviewWindow : Window
         hint.TextWrapping = TextWrapping.NoWrap;
         hint.TextTrimming = TextTrimming.CharacterEllipsis;
         hint.ToolTip = imageButton.ToolTip;
+        // The card never takes focus, so status changes are announced as a polite live region.
+        AutomationProperties.SetLiveSetting(hint, AutomationLiveSetting.Polite);
+        EventHandler announce = (_, _) => UIElementAutomationPeer.CreatePeerForElement(hint)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        var hintText = DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock));
+        hintText.AddValueChanged(hint, announce);
         metadata.Children.Add(hint);
         TextBlock dimensions = Theme.Text($"{image.PixelWidth} × {image.PixelHeight}", 11, true);
         dimensions.Margin = new Thickness(8, 0, 0, 0);
@@ -133,7 +139,7 @@ internal sealed class PreviewWindow : Window
         {
             Button folderButton = Theme.IconButton("Open file location", "M 1,5 L 1,2 L 6,2 L 8,5 L 15,5 L 15,14 L 1,14 Z M 1,5 L 15,5", () =>
             {
-                try {openLocation();hint.Text="Capture folder opened";}
+                try {openLocation();hint.Text=File.Exists(document?.SavedPath)?"Saved file shown in folder":"Capture folder opened";}
                 catch(Exception error) when(error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
                 {hint.Text="Folder unavailable · check Settings";hint.ToolTip=error.Message;}
                 if(!lifetime.IsDismissing){lifetime=new PreviewLifetime(previewDuration);clock.Restart();}
@@ -223,7 +229,7 @@ internal sealed class PreviewWindow : Window
             clock.Start();
             timer.Start();
         };
-        Closed += (_, _) => { timer.Stop(); clock.Stop(); gesture.Cancel(); thumbnail.Source = null;if(document is not null)document.Changed-=UpdateSaveState; };
+        Closed += (_, _) => { timer.Stop(); clock.Stop(); gesture.Cancel(); thumbnail.Source = null;hintText.RemoveValueChanged(hint, announce);if(document is not null)document.Changed-=UpdateSaveState; };
 
         void UpdateSaveState()
         {
@@ -236,7 +242,7 @@ internal sealed class PreviewWindow : Window
         {
             if(saving||(document?.IsSaved??savedHere))return;
             saving=true;UpdateSaveState();hint.Text="Saving image…";
-            try {savedHere=await save();hint.Text=savedHere?"Saved to your capture folder":"Not saved · try again";}
+            try {savedHere=await save();hint.Text=!savedHere?"Not saved · try again":document?.SavedPath is string path?"Saved as "+Path.GetFileName(path):"Saved to your capture folder";}
             catch(Exception error){hint.Text="Save failed · try again";hint.ToolTip=error.Message;}
             finally {saving=false;UpdateSaveState();if(!lifetime.IsDismissing){lifetime=new PreviewLifetime(previewDuration);clock.Restart();}}
         }

@@ -176,7 +176,7 @@ internal sealed class AppController : IDisposable
         string? hint=shot.Hint;shot.Hint=null; // Show an intent's result once, not again on reopen.
         var card=new PreviewWindow(shot.Image,shot.Monitor,settings.PreviewSeconds,
             ()=>OpenEditor(shot),()=>CopyAsync(new EditDocument(shot.Image)),
-            ()=>SaveAsync(shot.Document),()=> {try {Pin(shot.Image);}catch(InvalidOperationException ex){Notify(ex.Message);} },DragImage,shot.Document,()=>CaptureFolder.Open(settings.SaveDirectory),hint);
+            ()=>SaveAsync(shot.Document),()=> {try {Pin(shot.Image);}catch(InvalidOperationException ex){Notify(ex.Message);} },DragImage,shot.Document,()=>CaptureFolder.Open(settings.SaveDirectory,shot.Document.SavedPath),hint);
         preview=card;
         card.Closed+=(_,_)=> {if(!ReferenceEquals(preview,card))return;preview=null;if(!suppressAdvance)queue.Clear();};
         card.Show();
@@ -238,7 +238,7 @@ internal sealed class AppController : IDisposable
         copyRequest?.Cancel();
         using var request=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         copyRequest=request;
-        try {await ClipboardWriter.CopyAsync(DocumentRenderer.Render(document),new WindowsClipboardSink(),request.Token);Notify("Image copied.");}
+        try {await ClipboardWriter.CopyAsync(DocumentRenderer.Render(document),new WindowsClipboardSink(),request.Token);} // Callers show Copied in their own window.
         finally {if(ReferenceEquals(copyRequest,request))copyRequest=null;}
     }
     private async Task<bool> PreviewCopyAsync(BitmapSource image)
@@ -252,8 +252,8 @@ internal sealed class AppController : IDisposable
         {
             if(!ResourcePolicy.CanAllocate(RetainedBytes(),(long)document.State.Crop.Width*(long)document.State.Crop.Height))throw new InvalidOperationException("Close another editor or reference before saving this image.");
             string folder=string.IsNullOrWhiteSpace(settings.SaveDirectory)?ImageFiles.DefaultSaveDirectory:settings.SaveDirectory;
-            string path=ImageFiles.SaveDocument(document,folder,DateTime.Now);
-            Notify("Saved to "+path);return Task.FromResult(true);
+            ImageFiles.SaveDocument(document,folder,DateTime.Now);
+            return Task.FromResult(true); // Editor and card show Saved; errors still speak up.
         }
         catch(Exception ex) when(IsExpected(ex))
         {MessageBox.Show("Could not save to your SlipShot folder. Check the save folder in Settings, or use Save As in the editor. "+Friendly(ex),"SlipShot",MessageBoxButton.OK,MessageBoxImage.Warning);return Task.FromResult(false);}
@@ -275,7 +275,7 @@ internal sealed class AppController : IDisposable
             var background=(Color)ColorConverter.ConvertFromString(settings.JpegBackground);
             ImageFiles.Save(DocumentRenderer.Render(document),dialog.FileName,exists,settings.JpegQuality,background);
             ImageFiles.RecordSavedFile(document,dialog.FileName,documents.Values.Concat(latest is null?Array.Empty<EditDocument>():new[]{latest.Document}));
-            Notify("Image saved.");return Task.FromResult(true);
+            return Task.FromResult(true);
         }
         catch(Exception ex) when(IsExpected(ex)) {MessageBox.Show("Could not save the image. "+Friendly(ex),"SlipShot",MessageBoxButton.OK,MessageBoxImage.Warning);return Task.FromResult(false);}
         finally {saving=false;}
