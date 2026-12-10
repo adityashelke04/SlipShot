@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using NUnit.Framework;
 using SlipShot.Services;
+using SlipShot.UI;
 
 namespace SlipShot.Tests;
 [TestFixture,NonParallelizable]
@@ -30,6 +31,15 @@ public class ReliabilityTests
         Assert.That(File.Exists(path),Is.False);Assert.That(File.ReadAllText(path+".corrupt"),Is.EqualTo("{broken"));
         store.Save(new AppSettings());
         Assert.That(File.ReadAllText(path+".corrupt"),Is.EqualTo("{broken"));
+    }
+
+    [Test] public void DefaultSaveFolderIsStoredAsNullSoItFollowsThePortableDrive()
+    {
+        string fallback=ImageFiles.DefaultSaveDirectory;
+        Assert.That(SettingsWindow.FolderSetting(fallback),Is.Null);
+        Assert.That(SettingsWindow.FolderSetting(fallback.ToUpperInvariant()+"\\"),Is.Null);
+        Assert.That(SettingsWindow.FolderSetting("  "),Is.Null);
+        Assert.That(SettingsWindow.FolderSetting(root),Is.EqualTo(root));
     }
 
     [Test] public void CrashLogSwallowsUnwritableLocation()

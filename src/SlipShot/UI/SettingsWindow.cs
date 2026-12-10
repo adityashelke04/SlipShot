@@ -96,9 +96,15 @@ internal sealed class SettingsWindow : Window
                 try {if(!Path.IsPathFullyQualified(folder.Text)||folder.Text.IndexOfAny(Path.GetInvalidPathChars())>=0)throw new ArgumentException();Path.GetFullPath(folder.Text);}
                 catch(Exception ex) when(ex is ArgumentException or NotSupportedException or PathTooLongException){Failure("Enter a full folder path, such as "+ImageFiles.DefaultSaveDirectory,folder);return;}
             }
-            var changed=initial with {Hotkey=hotkey.Text,Appearance=(string)appearance.SelectedItem,PreviewSeconds=seconds,ReducedMotion=motion.IsChecked==true,AutoCopy=copy.IsChecked==true,SaveDirectory=string.IsNullOrWhiteSpace(folder.Text)?null:folder.Text,JpegQuality=jpeg,JpegBackground=background.Text};
+            var changed=initial with {Hotkey=hotkey.Text,Appearance=(string)appearance.SelectedItem,PreviewSeconds=seconds,ReducedMotion=motion.IsChecked==true,AutoCopy=copy.IsChecked==true,SaveDirectory=FolderSetting(folder.Text),JpegQuality=jpeg,JpegBackground=background.Text};
             string? failure=apply(changed);if(failure is null) Close();else Failure(failure);
         },true);save.IsDefault=true;save.Margin=new Thickness(4,0,0,0);actions.Children.Add(save);
         SourceInitialized+=(_,_)=>Native.Protect(this,false);
+    }
+    // The default folder follows the drive the portable app runs from, so it is stored as null rather than pinned.
+    internal static string? FolderSetting(string text)
+    {
+        static string Normal(string path)=>Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        return string.IsNullOrWhiteSpace(text)||string.Equals(Normal(text),Normal(ImageFiles.DefaultSaveDirectory),StringComparison.OrdinalIgnoreCase)?null:text;
     }
 }
