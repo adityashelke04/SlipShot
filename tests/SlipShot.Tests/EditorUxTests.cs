@@ -1,12 +1,54 @@
+using System;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using SlipShot.Core;
+using SlipShot.UI;
 using NUnit.Framework;
 
 namespace SlipShot.Tests;
 
-[TestFixture]
+[TestFixture, Apartment(ApartmentState.STA), NonParallelizable]
 public sealed class EditorUxTests
 {
+    private static T Field<T>(EditorWindow editor, string name) => (T)typeof(EditorWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!;
+
+    private static EditorWindow Editor(EditDocument document)
+    {
+        _ = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Theme.Configure("Light", true);
+        return new EditorWindow(document, _ => Task.FromResult(false), _ => Task.CompletedTask, _ => { });
+    }
+
+    [Test]
+    public void Live_text_typing_previews_without_history_and_commits_once()
+    {
+        var document = new EditDocument(CoreTests.Image());
+        var label = new Annotation(Guid.NewGuid(), ToolKind.Text, new Rect(5, 5, 20, 10), Colors.Red, 4, Text: "Old");
+        document.Commit(new DocumentState(document.State.Crop, new[] { label }));
+        DocumentState before = document.State;
+        var editor = Editor(document);
+        try
+        {
+            ((DocumentViewModel)editor.DataContext).SelectedAnnotationId = label.Id;
+            typeof(EditorWindow).GetField("_textEditId", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(editor, label.Id);
+            var text = Field<TextBox>(editor, "_text");
+            text.Text = "N"; text.Text = "Ne"; text.Text = "New";
+
+            Assert.That(document.State, Is.SameAs(before), "Keystrokes must not enter history.");
+            Assert.That(Field<DocumentState>(editor, "_preview").Annotations[0].Text, Is.EqualTo("New"));
+
+            typeof(EditorWindow).GetMethod("ApplyText", BindingFlags.Instance | BindingFlags.NonPublic, new[] { typeof(Guid?) })!.Invoke(editor, new object?[] { label.Id });
+            Assert.That(document.State.Annotations[0].Text, Is.EqualTo("New"));
+            document.Undo();
+            Assert.That(document.State, Is.SameAs(before), "One editing session is one undo step.");
+        }
+        finally { document.MarkSaved(); editor.Close(); }
+    }
+
     [TestCase(30, 22, 22, 22)]
     [TestCase(-30, 22, -2, 22)]
     [TestCase(5, -40, 5, 5)]

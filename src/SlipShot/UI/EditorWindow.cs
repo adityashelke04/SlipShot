@@ -10,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using SlipShot.Core;
 using SlipShot.Services;
 
@@ -78,6 +79,7 @@ public sealed class EditorWindow : Window
     private int _handle;
     private readonly List<Point> _points = new();
     private Rect? _cropPreview;
+    private Guid? _textEditId;
 
     public EditorWindow(EditDocument document, Func<EditDocument, Task<bool>> save,
         Func<EditDocument, Task> copy, Action<BitmapSource> pin, Func<EditDocument,Task<bool>>? saveAs = null)
@@ -305,6 +307,10 @@ public sealed class EditorWindow : Window
         _textOptions.Children.Add(_font);
         StyleInput(_text, "Annotation text");
         _text.KeyDown += (_, e) => { if (e.Key == Key.Enter) { ApplyText(); e.Handled = true; } };
+        // Typing previews live; the edit commits on Enter or focus loss, so one session is one undo step.
+        _text.GotKeyboardFocus += (_, _) => _textEditId = Selected is { Kind: ToolKind.Text } ? _selectedId : null;
+        _text.LostKeyboardFocus += (_, _) => { if (_textEditId is { } id) { _textEditId = null; ApplyText(id); } };
+        _text.TextChanged += (_, _) => PreviewText();
         _textOptions.Children.Add(_text);
         _text.Width = 140;
         var applyText = Theme.IconButton("Apply text to the selected annotation", "M 3,8 L 6,11 L 13,4", ApplyText, size: 32);
@@ -586,12 +592,25 @@ public sealed class EditorWindow : Window
         if (!_syncing) ChangeSelected(a => a with { Filled = _fill.IsChecked == true }, a => a.Kind is ToolKind.Rectangle or ToolKind.Ellipse);
     }
 
-    private void ApplyText()
+    private void ApplyText() => ApplyText(_textEditId ?? _selectedId);
+
+    private void ApplyText(Guid? id)
     {
-        if (string.IsNullOrWhiteSpace(_text.Text)) { _status.Text = "Type some text before applying or placing it."; return; }
-        ChangeSelected(a => SizeText(a with { Text = _text.Text }), a => a.Kind == ToolKind.Text);
-        if (Selected?.Kind != ToolKind.Text) _status.Text = "Click the image with the Text tool to place this text.";
+        if (string.IsNullOrWhiteSpace(_text.Text)) { _preview = null; _surface.InvalidateVisual(); _status.Text = "Type some text before applying or placing it."; return; }
+        ChangeSelected(a => SizeText(a with { Text = _text.Text }), a => a.Kind == ToolKind.Text, id);
+        if (_document.State.Annotations.FirstOrDefault(a => a.Id == id)?.Kind != ToolKind.Text) _status.Text = "Click the image with the Text tool to place this text.";
     }
+
+    private void PreviewText()
+    {
+        if (_syncing || _busy || _gesture != Gesture.None || _textEditId is not { } id) return;
+        var state = _document.State;
+        _preview = string.IsNullOrWhiteSpace(_text.Text) ? null
+            : new DocumentState(state.Crop, state.Annotations.Select(a => a.Id == id ? SizeText(a with { Text = _text.Text }) : a).ToArray());
+        _surface.InvalidateVisual();
+    }
+
+    private void FocusText() => _ = Dispatcher.InvokeAsync(() => { _text.Focus(); _text.SelectAll(); }, DispatcherPriority.Input);
 
     private Annotation SizeText(Annotation annotation)
     {
@@ -601,9 +620,10 @@ public sealed class EditorWindow : Window
         return annotation with { Bounds = new Rect(annotation.Bounds.TopLeft, new Size(Math.Max(8, text.WidthIncludingTrailingWhitespace), Math.Max(8, text.Height))) };
     }
 
-    private void ChangeSelected(Func<Annotation, Annotation> change, Func<Annotation, bool>? applies = null)
+    private void ChangeSelected(Func<Annotation, Annotation> change, Func<Annotation, bool>? applies = null, Guid? id = null)
     {
-        if (_syncing || _busy || Selected is not { } selected || (applies is not null && !applies(selected))) return;
+        id ??= _selectedId;
+        if (_syncing || _busy || _document.State.Annotations.FirstOrDefault(a => a.Id == id) is not { } selected || (applies is not null && !applies(selected))) return;
         CancelGesture();
         var updated = change(selected);
         if (updated == selected) return;
@@ -668,6 +688,7 @@ public sealed class EditorWindow : Window
                     .LastOrDefault(a => GeometryUtil.HitTest(a, _start, 6 / _zoom));
                 _selectedId = _original?.Id;
                 if (_original is not null) _gesture = Gesture.Move;
+                if (e.ClickCount == 2 && _original?.Kind == ToolKind.Text) { _gesture = Gesture.None; FocusText(); }
             }
             RefreshLayers();
             RefreshProperties();
@@ -684,7 +705,7 @@ public sealed class EditorWindow : Window
             if (_tool == ToolKind.Text) annotation = SizeText(annotation);
             _selectedId = annotation.Id;
             if (_tool == ToolKind.Text) _tool = ToolKind.Select;
-            Commit(new DocumentState(_document.State.Crop, _document.State.Annotations.Append(annotation).ToArray()));
+            if (Commit(new DocumentState(_document.State.Crop, _document.State.Annotations.Append(annotation).ToArray())) && annotation.Kind == ToolKind.Text) FocusText();
             e.Handled = true;
             return;
         }
