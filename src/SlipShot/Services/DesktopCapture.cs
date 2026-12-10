@@ -46,13 +46,8 @@ internal sealed class DesktopCapture : IDesktopCapture
             cancellation.ThrowIfCancellationRequested();
             var pixels = new byte[checked(width * height * 4)];
             Marshal.Copy(bits,pixels,0,pixels.Length);
-            bool anyVisible = false;
-            for (int i=0;i<pixels.Length;i+=4)
-            {
-                anyVisible |= pixels[i] != 0 || pixels[i+1] != 0 || pixels[i+2] != 0;
-                pixels[i+3] = 255;
-            }
-            if (!anyVisible) throw new InvalidOperationException("The display returned a black frame. Try windowed or borderless mode. Protected content cannot be captured.");
+            // An all-black frame is accepted: it may be a genuinely black screen, and protected content is a documented limitation.
+            for (int i=3;i<pixels.Length;i+=4) pixels[i] = 255;
             cancellation.ThrowIfCancellationRequested();
             var image = BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,pixels,width*4);
             image.Freeze();
