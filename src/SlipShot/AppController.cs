@@ -41,6 +41,8 @@ internal sealed class AppController : IDisposable
     private bool suppressAdvance;
     private bool exitRequested;
     private CancellationTokenSource? copyRequest;
+    private CancellationTokenSource? delayRequest;
+    private (CaptureMonitor Monitor,Int32Rect Rect)? lastRegion; // In memory only.
     private bool saving;
     internal AppController(Application app) => this.app=app;
 
@@ -50,6 +52,11 @@ internal sealed class AppController : IDisposable
         var menu=new Forms.ContextMenuStrip();
         menu.Opening+=(_,_)=>Theme.Apply(menu);
         menu.Items.Add("Capture region",null,(_,_)=>Dispatch(()=>_ = CaptureRegionAsync()));
+        menu.Items.Add("Repeat last region",null,(_,_)=>Dispatch(()=>_ = CaptureRegionAsync(repeat:true)));
+        var delayed=new Forms.ToolStripMenuItem("Capture after delay");
+        foreach(int seconds in new[]{3,5,10})delayed.DropDownItems.Add(seconds+" s",null,(_,_)=>Dispatch(()=>_ = CaptureAfterDelayAsync(seconds)));
+        delayed.DropDownOpening+=(_,_)=> {delayed.DropDown.Renderer=menu.Renderer;delayed.DropDown.BackColor=menu.BackColor;delayed.DropDown.ForeColor=menu.ForeColor;};
+        menu.Items.Add(delayed);
         menu.Items.Add("Edit latest capture",null,(_,_)=>Dispatch(()=> {if(latest is not null) OpenEditor(latest);else Notify("No capture yet. Choose Capture region to begin.");}));
         menu.Items.Add("Show latest preview",null,(_,_)=>Dispatch(ReopenPreview));
         menu.Items.Add(new Forms.ToolStripSeparator());
@@ -67,7 +74,22 @@ internal sealed class AppController : IDisposable
         SystemEvents.UserPreferenceChanged+=PreferencesChanged;
     }
 
-    private async Task CaptureRegionAsync()
+    private async Task CaptureAfterDelayAsync(int seconds)
+    {
+        if(disposed||exitRequested)return;
+        delayRequest?.Cancel();
+        using var request=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        delayRequest=request;
+        try
+        {
+            for(int left=seconds;left>0;left--){if(tray is not null)tray.Text="SlipShot · capturing in "+left+"s";await Task.Delay(1000,request.Token);}
+        }
+        catch(OperationCanceledException){return;}
+        finally {if(ReferenceEquals(delayRequest,request)){delayRequest=null;if(!disposed&&tray is not null)tray.Text="SlipShot · "+settings.Hotkey;}}
+        await CaptureRegionAsync();
+    }
+
+    private async Task CaptureRegionAsync(bool repeat=false)
     {
         if(disposed||exitRequested||preview?.IsDragging==true||!captureGate.TryBegin(out long generation)) return;
         var hidden=new List<Window>();
@@ -77,6 +99,15 @@ internal sealed class AppController : IDisposable
         try
         {
             var monitor=Native.MonitorAtPointer();
+            Int32Rect reused=default;
+            if(repeat&&lastRegion is {} last)
+            {
+                var refreshed=Native.RefreshMonitor(last.Monitor);
+                // RefreshMonitor falls back to the pointer monitor when the remembered one is gone; require the same handle.
+                repeat=refreshed.Handle==last.Monitor.Handle&&RegionMemory.TryReuse(last.Monitor.Bounds.Width,last.Monitor.Bounds.Height,refreshed.Bounds.Width,refreshed.Bounds.Height,last.Rect,out reused);
+                if(repeat)monitor=refreshed;else Notify("That display changed, so select the region again.");
+            }
+            else if(repeat){repeat=false;Notify("No region to repeat yet. Select one now.");}
             if(!ResourcePolicy.CanAllocate(RetainedBytes(),(long)monitor.Bounds.Width*monitor.Bounds.Height)) {Notify("Close an editor or pinned reference, or forget previews, before another capture to keep image memory bounded.");return;}
             foreach(Window window in app.Windows.Cast<Window>().ToArray())
             {
@@ -87,21 +118,18 @@ internal sealed class AppController : IDisposable
             pending=capture.CaptureAsync(monitor,cancel.Token);
             BitmapSource frame=await pending.WaitAsync(TimeSpan.FromSeconds(3),cancel.Token);
             if(disposed||!captureGate.IsCurrent(generation))return;
-            overlay=new SelectionWindow(frame,monitor);
-            var selected=new TaskCompletionSource<Int32Rect?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            overlay.Closed+=(_,_)=>selected.TrySetResult(overlay?.Selection);
-            overlay.Show();
-            Int32Rect? rect=await selected.Task;
-            overlay=null;
-            if(rect is null||cancel.IsCancellationRequested||!captureGate.IsCurrent(generation))return;
-            // Copy pixels into a detached bitmap: CroppedBitmap alone would retain the whole monitor frame.
-            var crop=new CroppedBitmap(frame,rect.Value);
-            int stride=checked(rect.Value.Width*4);var pixels=new byte[checked(stride*rect.Value.Height)];
-            crop.CopyPixels(pixels,stride,0);
-            var image=BitmapSource.Create(rect.Value.Width,rect.Value.Height,96,96,PixelFormats.Bgra32,null,pixels,stride);image.Freeze();
-            var captured=new Captured(image,monitor);latest=captured;
-            RetirePreview();queue.Replace(captured);
-            if(settings.AutoCopy) await PreviewCopyAsync(image);
+            if(!repeat)
+            {
+                overlay=new SelectionWindow(frame,monitor);
+                var selected=new TaskCompletionSource<Int32Rect?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                overlay.Closed+=(_,_)=>selected.TrySetResult(overlay?.Selection);
+                overlay.Show();
+                Int32Rect? rect=await selected.Task;
+                overlay=null;
+                if(rect is null||cancel.IsCancellationRequested||!captureGate.IsCurrent(generation))return;
+                reused=rect.Value;lastRegion=(monitor,reused);
+            }
+            await DeliverAsync(frame,reused,monitor);
         }
         catch(TimeoutException) {cancel.Cancel();captureGate.Cancel();Notify("Capture timed out. Try again after the display is responsive, or use borderless/windowed mode.");}
         catch(OperationCanceledException) { }
@@ -121,6 +149,18 @@ internal sealed class AppController : IDisposable
             }
             else {captureGate.TryComplete(generation);if(!disposed)ShowPreview();}
         }
+    }
+
+    private async Task DeliverAsync(BitmapSource frame,Int32Rect rect,CaptureMonitor monitor)
+    {
+        // Copy pixels into a detached bitmap: CroppedBitmap alone would retain the whole monitor frame.
+        var crop=new CroppedBitmap(frame,rect);
+        int stride=checked(rect.Width*4);var pixels=new byte[checked(stride*rect.Height)];
+        crop.CopyPixels(pixels,stride,0);
+        var image=BitmapSource.Create(rect.Width,rect.Height,96,96,PixelFormats.Bgra32,null,pixels,stride);image.Freeze();
+        var captured=new Captured(image,monitor);latest=captured;
+        RetirePreview();queue.Replace(captured);
+        if(settings.AutoCopy) await PreviewCopyAsync(image);
     }
 
     private void ShowPreview()
@@ -258,11 +298,11 @@ internal sealed class AppController : IDisposable
             if(editors.Contains(editor)) {if(!editor.ClosePending){exitRequested=false;ShowPreview();}return;}
             if(editors.Count>0){app.Dispatcher.BeginInvoke(new Action(TryExit));return;}
         }
-        suppressAdvance=true;queue.Clear();latest=null;preview?.Close();activeCapture?.Cancel();
+        suppressAdvance=true;queue.Clear();latest=null;preview?.Close();activeCapture?.Cancel();delayRequest?.Cancel();
         app.Shutdown();
     }
     private long RetainedBytes() => documents.Values.Select(x=>x.Source).Concat(queue.Items.Select(x=>x.Image)).Concat(latest is null?Array.Empty<BitmapSource>():new[]{latest.Image}).Distinct().Sum(x=>(long)x.PixelWidth*x.PixelHeight*4)+pins.Sum(x=>x.ImageBytes);
-    private void DisplaysChanged(object? sender,EventArgs e)=>Dispatch(()=> {captureGate.Cancel();activeCapture?.Cancel();overlay?.Close();suppressAdvance=true;preview?.Close();suppressAdvance=false;queue.Clear();Notify("Display changed. Pending previews were dismissed; the latest image is still available in the tray.");});
+    private void DisplaysChanged(object? sender,EventArgs e)=>Dispatch(()=> {captureGate.Cancel();activeCapture?.Cancel();delayRequest?.Cancel();lastRegion=null;overlay?.Close();suppressAdvance=true;preview?.Close();suppressAdvance=false;queue.Clear();Notify("Display changed. Pending previews were dismissed; the latest image is still available in the tray.");});
     private void PreferencesChanged(object sender,UserPreferenceChangedEventArgs e)=>Dispatch(()=>{Theme.Configure(settings.Appearance,settings.ReducedMotion);if(tray?.ContextMenuStrip is not null)Theme.Apply(tray.ContextMenuStrip);});
     private void Dispatch(Action action) {if(!disposed&&!app.Dispatcher.HasShutdownStarted)app.Dispatcher.BeginInvoke(action);}
     private void Notify(string message) {if(!disposed)tray?.ShowBalloonTip(3500,"SlipShot",message,Forms.ToolTipIcon.Info);}
