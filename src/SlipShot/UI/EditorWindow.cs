@@ -1100,6 +1100,7 @@ public sealed class EditorWindow : Window
         SetBusy(true);
         ShowStatus("Copying image…");
         try { await _copy(_document); ShowStatus(_document.IsSaved?"Image copied. This version is already saved.":"Flattened image copied. Save to keep a file."); }
+        catch (OperationCanceledException) { ShowStatus("A newer copy replaced this one."); }
         catch (Exception ex) { ShowStatus("Could not copy the image. " + ex.Message); }
         finally { SetBusy(false); }
     }
