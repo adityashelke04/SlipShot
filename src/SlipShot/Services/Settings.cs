@@ -43,8 +43,10 @@ public sealed class SettingsStore
             // Keep the unreadable file for recovery before a later Save replaces it; a locked file is left alone.
             try
             {
-                File.Move(path, path + ".corrupt", true);
-                LoadWarning = "Settings could not be loaded. Defaults are being used. The old file was kept as " + Path.GetFileName(path) + ".corrupt.";
+                string backup = path + ".corrupt";
+                if (File.Exists(backup)) backup = path + "." + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".corrupt"; // Keep the first recovery copy.
+                File.Move(path, backup, true);
+                LoadWarning = "Settings could not be loaded. Defaults are being used. The old file was kept as " + Path.GetFileName(backup) + ".";
             }
             catch (Exception move) when (move is IOException or UnauthorizedAccessException)
             { LoadWarning = "Settings could not be loaded. Defaults are being used."; }

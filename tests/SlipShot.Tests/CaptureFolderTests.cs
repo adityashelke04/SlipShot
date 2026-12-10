@@ -21,7 +21,7 @@ public class CaptureFolderTests
     [Test] public void AnExistingSavedFileIsSelectedOtherwiseTheFolderOpens()
     {
         string file=Path.Combine(root,"saved, example.png");File.WriteAllText(file,"synthetic sentinel");
-        Assert.That(CaptureFolder.CreateOpenRequest(root,file).ArgumentList,Is.EqualTo(new[]{"/select,",file}));
+        Assert.That(CaptureFolder.CreateOpenRequest(root,file).Arguments,Is.EqualTo("/select,\""+file+"\""));
         string folder=Path.Combine(root,"captures");
         foreach(string? missing in new[]{Path.Combine(root,"gone.png"),"relative.png","",null})
             Assert.That(CaptureFolder.CreateOpenRequest(folder,missing).ArgumentList,Is.EqualTo(new[]{folder}));

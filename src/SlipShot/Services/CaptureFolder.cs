@@ -15,8 +15,8 @@ internal static class CaptureFolder
         };
         if(savedFile is not null&&Path.IsPathFullyQualified(savedFile)&&File.Exists(savedFile))
         {
-            // Separate arguments: ArgumentList quotes the path; Windows paths cannot contain quotes.
-            request.ArgumentList.Add("/select,");request.ArgumentList.Add(Path.GetFullPath(savedFile));
+            // Always quote: Explorer splits on commas, and Windows paths cannot contain quotes.
+            request.Arguments="/select,\""+Path.GetFullPath(savedFile)+"\"";
             return request;
         }
         string folder=string.IsNullOrWhiteSpace(configuredFolder)?ImageFiles.DefaultSaveDirectory:configuredFolder;

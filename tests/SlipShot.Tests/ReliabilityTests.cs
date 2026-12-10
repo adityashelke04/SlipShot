@@ -29,10 +29,13 @@ public class ReliabilityTests
         string path=Path.Combine(root,"settings.json");var store=new SettingsStore(path);
         File.WriteAllText(path+".corrupt","older backup");File.WriteAllText(path,"{broken");
         Assert.That(store.Load(),Is.EqualTo(new AppSettings()));
-        Assert.That(store.LoadWarning,Does.Contain("settings.json.corrupt"));
-        Assert.That(File.Exists(path),Is.False);Assert.That(File.ReadAllText(path+".corrupt"),Is.EqualTo("{broken"));
+        Assert.That(store.LoadWarning,Does.Contain(".corrupt"));
+        // The earlier recovery copy survives; the new one gets a timestamped name.
+        Assert.That(File.Exists(path),Is.False);Assert.That(File.ReadAllText(path+".corrupt"),Is.EqualTo("older backup"));
+        string[] backups=Directory.GetFiles(root,"settings.json.*.corrupt");
+        Assert.That(backups,Has.Length.EqualTo(1));Assert.That(File.ReadAllText(backups[0]),Is.EqualTo("{broken"));
         store.Save(new AppSettings());
-        Assert.That(File.ReadAllText(path+".corrupt"),Is.EqualTo("{broken"));
+        Assert.That(File.ReadAllText(backups[0]),Is.EqualTo("{broken"));
     }
 
     [Test] public void DefaultSaveFolderIsStoredAsNullSoItFollowsThePortableDrive()
