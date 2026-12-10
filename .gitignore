@@ -41,3 +41,6 @@ TestResults/
 /website/
 /.impeccable/
 /.vercel/
+
+# Agent worktrees
+.claude/worktrees/
