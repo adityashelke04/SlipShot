@@ -30,6 +30,7 @@ internal sealed class AppController : IDisposable
     private readonly CancellationTokenSource lifetime=new();
     private AppSettings settings=new();
     private Forms.NotifyIcon? tray;
+    private Forms.ToolStripMenuItem? captureItem;
     private System.Drawing.Icon? icon;
     private Hotkeys? hotkeys;
     private PreviewWindow? preview;
@@ -50,15 +51,23 @@ internal sealed class AppController : IDisposable
     {
         settings=store.Load();Theme.Configure(settings.Appearance,settings.ReducedMotion);
         var menu=new Forms.ContextMenuStrip();
-        menu.Opening+=(_,_)=>Theme.Apply(menu);
-        menu.Items.Add("Capture region",null,(_,_)=>Dispatch(()=>_ = CaptureRegionAsync()));
-        menu.Items.Add("Repeat last region",null,(_,_)=>Dispatch(()=>_ = CaptureRegionAsync(repeat:true)));
+        captureItem=new Forms.ToolStripMenuItem("Capture region",null,(_,_)=>Dispatch(()=>_ = CaptureRegionAsync())) {ShortcutKeyDisplayString=settings.Hotkey,ShowShortcutKeys=true};
+        captureItem.Font=new System.Drawing.Font(menu.Font,System.Drawing.FontStyle.Bold); // Default action, as for tray double-click.
+        menu.Items.Add(captureItem);
+        var repeatItem=menu.Items.Add("Repeat last region",null,(_,_)=>Dispatch(()=>_ = CaptureRegionAsync(repeat:true)));
         var delayed=new Forms.ToolStripMenuItem("Capture after delay");
         foreach(int seconds in new[]{3,5,10})delayed.DropDownItems.Add(seconds+" s",null,(_,_)=>Dispatch(()=>_ = CaptureAfterDelayAsync(seconds)));
         delayed.DropDownOpening+=(_,_)=> {delayed.DropDown.Renderer=menu.Renderer;delayed.DropDown.BackColor=menu.BackColor;delayed.DropDown.ForeColor=menu.ForeColor;};
         menu.Items.Add(delayed);
-        menu.Items.Add("Edit latest capture",null,(_,_)=>Dispatch(()=> {if(latest is not null) OpenEditor(latest);else Notify("No capture yet. Choose Capture region to begin.");}));
-        menu.Items.Add("Show latest preview",null,(_,_)=>Dispatch(ReopenPreview));
+        var editItem=menu.Items.Add("Edit latest capture",null,(_,_)=>Dispatch(()=> {if(latest is not null) OpenEditor(latest);}));
+        var showItem=menu.Items.Add("Show latest preview",null,(_,_)=>Dispatch(ReopenPreview));
+        menu.Items.Add("Open captures folder",null,(_,_)=>Dispatch(()=>
+        {
+            try {CaptureFolder.Open(settings.SaveDirectory);}
+            catch(Exception ex) when(IsExpected(ex)) {Notify("Captures folder unavailable. Check the save folder in Settings. "+Friendly(ex));}
+        }));
+        // Disable unavailable actions instead of explaining them in a balloon after the click.
+        menu.Opening+=(_,_)=> {Theme.Apply(menu);editItem.Enabled=showItem.Enabled=latest is not null;repeatItem.Enabled=lastRegion is not null;};
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Settings",null,(_,_)=>Dispatch(OpenSettings));
         menu.Items.Add("Forget in-memory previews",null,(_,_)=>Dispatch(Forget));
@@ -290,7 +299,7 @@ internal sealed class AppController : IDisposable
             if(changedBinding&&hotkeys?.Register(changed.Hotkey)!=true)return "That hotkey is already in use. Try Ctrl+Alt+Q; tray capture remains available.";
             try {store.Save(changed);}
             catch(Exception ex) when(IsExpected(ex)) {if(changedBinding)hotkeys?.Register(settings.Hotkey);return "Preferences could not be written beside the app. Choose a writable portable folder.";}
-            settings=changed;Theme.Configure(settings.Appearance,settings.ReducedMotion);if(tray is not null){tray.Text="SlipShot · "+settings.Hotkey;if(tray.ContextMenuStrip is not null)Theme.Apply(tray.ContextMenuStrip);}return null;
+            settings=changed;Theme.Configure(settings.Appearance,settings.ReducedMotion);if(captureItem is not null)captureItem.ShortcutKeyDisplayString=settings.Hotkey;if(tray is not null){tray.Text="SlipShot · "+settings.Hotkey;if(tray.ContextMenuStrip is not null)Theme.Apply(tray.ContextMenuStrip);}return null;
         });
         preferences.Closed+=(_,_)=>preferences=null;preferences.Show();
     }
