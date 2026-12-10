@@ -22,7 +22,7 @@ internal sealed class AppController : IDisposable
     private readonly SettingsStore store=new(Path.Combine(AppContext.BaseDirectory,"data","settings.json"));
     private readonly IDesktopCapture capture=new DesktopCapture();
     private readonly DragTransferStore dragTransfers=new(Path.Combine(AppContext.BaseDirectory,"data","drag-out"));
-    private readonly PreviewQueue<Captured> queue=new();
+    private readonly PreviewQueue<Card> cards=new();
     private readonly List<EditorWindow> editors=new();
     private readonly List<PinWindow> pins=new();
     private readonly Dictionary<EditorWindow,EditDocument> documents=new();
@@ -33,13 +33,12 @@ internal sealed class AppController : IDisposable
     private Forms.ToolStripMenuItem? captureItem;
     private System.Drawing.Icon? icon;
     private Hotkeys? hotkeys;
-    private PreviewWindow? preview;
+    private Captured? unpublished; // Delivered, shown once the capture gate frees.
     private SettingsWindow? preferences;
     private Captured? latest;
     private SelectionWindow? overlay;
     private CancellationTokenSource? activeCapture;
     private bool disposed;
-    private bool suppressAdvance;
     private bool exitRequested;
     private CancellationTokenSource? copyRequest;
     private CancellationTokenSource? delayRequest;
@@ -100,7 +99,7 @@ internal sealed class AppController : IDisposable
 
     private async Task CaptureRegionAsync(bool repeat=false)
     {
-        if(disposed||exitRequested||preview?.IsDragging==true||!captureGate.TryBegin(out long generation)) return;
+        if(disposed||exitRequested||Dragging||!captureGate.TryBegin(out long generation)) return;
         var hidden=new List<Window>();
         Task<BitmapSource>? pending=null;
         using var cancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -117,7 +116,10 @@ internal sealed class AppController : IDisposable
                 if(repeat)monitor=refreshed;else Notify("That display changed, so select the region again.");
             }
             else if(repeat){repeat=false;Notify("No region to repeat yet. Select one now.");}
-            if(!ResourcePolicy.CanAllocate(RetainedBytes(),(long)monitor.Bounds.Width*monitor.Bounds.Height)) {Notify("Close an editor or pinned reference, or forget previews, before another capture to keep image memory bounded.");return;}
+            long framePixels=(long)monitor.Bounds.Width*monitor.Bounds.Height;
+            // Cards never refuse a capture: retire the oldest idle card until the new frame fits.
+            while(!ResourcePolicy.CanAllocate(RetainedBytes(),framePixels)&&cards.RetireOldest(x=>x.Window.IsDragging) is Card old)old.Window.Close();
+            if(!ResourcePolicy.CanAllocate(RetainedBytes(),framePixels)) {Notify("Close an editor or pinned reference, or forget previews, before another capture to keep image memory bounded.");return;}
             foreach(Window window in app.Windows.Cast<Window>().ToArray())
             {
                 if(window.IsVisible) {hidden.Add(window);window.Hide();}
@@ -169,40 +171,57 @@ internal sealed class AppController : IDisposable
         crop.CopyPixels(pixels,stride,0);
         var image=BitmapSource.Create(rect.Width,rect.Height,96,96,PixelFormats.Bgra32,null,pixels,stride);image.Freeze();
         var captured=new Captured(image,monitor);latest=captured;
-        RetirePreview();queue.Replace(captured);
+        unpublished=captured; // Older cards stay; the new one joins the stack below them.
         // Edit and Pin show their own window instead of the card; the card stays if they are refused.
-        if(intent==CaptureIntent.Edit&&OpenEditor(captured)){queue.Clear();return;}
+        if(intent==CaptureIntent.Edit&&OpenEditor(captured)){unpublished=null;return;}
         if(intent==CaptureIntent.Pin)
-        {try {Pin(image);queue.Clear();return;}catch(InvalidOperationException ex){Notify(ex.Message);}}
+        {try {Pin(image);unpublished=null;return;}catch(InvalidOperationException ex){Notify(ex.Message);}}
         if((settings.AutoCopy||intent==CaptureIntent.Copy)&&await PreviewCopyAsync(image))captured.Hint="Copied · Ctrl+V to paste";
         if(intent==CaptureIntent.Save&&await SaveAsync(captured.Document))captured.Hint="Saved as "+Path.GetFileName(captured.Document.SavedPath);
     }
 
     private void ShowPreview()
     {
-        if(disposed||exitRequested||captureGate.IsBusy||preview is not null||queue.Current is not Captured shot)return;
+        if(disposed||exitRequested||captureGate.IsBusy||unpublished is not Captured shot)return;
+        unpublished=null;
         ImageFiles.RefreshSavedState(shot.Document);
         string? hint=shot.Hint;shot.Hint=null; // Show an intent's result once, not again on reopen.
         var card=new PreviewWindow(shot.Image,shot.Monitor,settings.PreviewSeconds,
             ()=>OpenEditor(shot),()=>CopyAsync(new EditDocument(shot.Image)),
             ()=>SaveAsync(shot.Document),()=> {try {Pin(shot.Image);}catch(InvalidOperationException ex){Notify(ex.Message);} },DragImage,shot.Document,()=>CaptureFolder.Open(settings.SaveDirectory,shot.Document.SavedPath),hint);
-        preview=card;
-        card.Closed+=(_,_)=> {if(!ReferenceEquals(preview,card))return;preview=null;if(!suppressAdvance)queue.Clear();};
+        var entry=new Card(card,shot);
+        foreach(var old in cards.Push(entry,x=>x.Window.IsDragging))old.Window.Close();
+        // A card removed from the stack first (retired, forgotten) closes without relayout or resurfacing.
+        card.Closed+=(_,_)=> {if(cards.Remove(entry))LayoutCards();};
+        card.Loaded+=(_,_)=>LayoutCards();
         card.Show();
     }
-    // Clear identity before Close so the retired card's Closed handler cannot clear the replacement queue.
-    private void RetirePreview()
-    {var retired=preview;preview=null;retired?.Close();}
+    // Newest at the bottom of each monitor's work area; older cards shift up.
+    private void LayoutCards()
+    {
+        if(disposed||exitRequested)return;
+        var offsets=new Dictionary<IntPtr,double>();
+        foreach(var (window,_) in cards.Items.Reverse())
+        {
+            if(!window.IsLoaded)continue;
+            offsets.TryGetValue(window.Monitor,out double offset);
+            offsets[window.Monitor]=offset+window.Place(offset)+PreviewStack.Gap(window.Scale);
+        }
+    }
+    private bool Dragging=>cards.Items.Any(x=>x.Window.IsDragging);
+    private Card? CardFor(BitmapSource image)=>cards.Items.LastOrDefault(x=>ReferenceEquals(x.Shot.Image,image));
+    private void CloseCards() {foreach(var card in cards.Clear())card.Window.Close();}
     private void ReopenPreview()
     {
-        if(captureGate.IsBusy||preview?.IsDragging==true)return;
+        if(captureGate.IsBusy||Dragging)return;
         if(latest is null){Notify("No capture retained. Choose Capture region to begin.");return;}
         try {latest=latest with {Monitor=Native.RefreshMonitor(latest.Monitor)};}
         catch(Exception ex) when(IsExpected(ex)){Notify("No display is available for the preview. The image remains available through Edit latest capture.");return;}
-        RetirePreview();queue.Replace(latest);ShowPreview();
+        if(CardFor(latest.Image) is Card shown){cards.Remove(shown);shown.Window.Close();}
+        unpublished=latest;ShowPreview();
     }
     private void Forget()
-    {if(preview?.IsDragging==true)return;suppressAdvance=true;preview?.Close();suppressAdvance=false;queue.Clear();latest=null;Notify("Preview memory released. Open editors and pinned references remain available.");}
+    {if(Dragging)return;CloseCards();unpublished=null;latest=null;Notify("Preview memory released. Open editors and pinned references remain available.");}
 
     private void DragImage(DependencyObject source,BitmapSource image)
     {
@@ -226,7 +245,7 @@ internal sealed class AppController : IDisposable
     {
         ImageFiles.RefreshSavedState(shot.Document);
         var existing=documents.FirstOrDefault(pair=>ReferenceEquals(pair.Value.Source,shot.Image)).Key;
-        if(existing is not null){existing.Activate();preview?.Dismiss();return true;}
+        if(existing is not null){existing.Activate();CardFor(shot.Image)?.Window.Dismiss();return true;}
         if(editors.Count>=3){Notify("Three editors are already open. Close one before editing another capture.");return false;}
         var document=shot.Document.Fork();
         var editor=new EditorWindow(document,SaveAsync,CopyAsync,Pin,SaveAsAsync);
@@ -234,7 +253,7 @@ internal sealed class AppController : IDisposable
         editor.SourceInitialized+=(_,_)=>Native.Protect(editor,false);
         editor.Closed+=(_,_)=> {editors.Remove(editor);documents.Remove(editor);if(exitRequested)app.Dispatcher.BeginInvoke(new Action(TryExit));};
         editor.Show();editor.Activate(); // Explicit Edit interaction only.
-        preview?.Dismiss();return true;
+        CardFor(shot.Image)?.Window.Dismiss();return true;
     }
     private void Pin(BitmapSource image)
     {
@@ -306,7 +325,7 @@ internal sealed class AppController : IDisposable
     private void TryExit()
     {
         if(disposed)return;
-        if(preview?.IsDragging==true){Notify("Finish or cancel the drag before exiting SlipShot.");return;}
+        if(Dragging){Notify("Finish or cancel the drag before exiting SlipShot.");return;}
         exitRequested=true;
         if(editors.Count>0)
         {
@@ -314,11 +333,11 @@ internal sealed class AppController : IDisposable
             if(editors.Contains(editor)) {if(!editor.ClosePending){exitRequested=false;ShowPreview();}return;}
             if(editors.Count>0){app.Dispatcher.BeginInvoke(new Action(TryExit));return;}
         }
-        suppressAdvance=true;queue.Clear();latest=null;preview?.Close();activeCapture?.Cancel();delayRequest?.Cancel();
+        unpublished=null;latest=null;CloseCards();activeCapture?.Cancel();delayRequest?.Cancel();
         app.Shutdown();
     }
-    private long RetainedBytes() => documents.Values.Select(x=>x.Source).Concat(queue.Items.Select(x=>x.Image)).Concat(latest is null?Array.Empty<BitmapSource>():new[]{latest.Image}).Distinct().Sum(x=>(long)x.PixelWidth*x.PixelHeight*4)+pins.Sum(x=>x.ImageBytes);
-    private void DisplaysChanged(object? sender,EventArgs e)=>Dispatch(()=> {captureGate.Cancel();activeCapture?.Cancel();delayRequest?.Cancel();lastRegion=null;overlay?.Close();suppressAdvance=true;preview?.Close();suppressAdvance=false;queue.Clear();Notify("Display changed. Pending previews were dismissed; the latest image is still available in the tray.");});
+    private long RetainedBytes() => documents.Values.Select(x=>x.Source).Concat(cards.Items.Select(x=>x.Shot.Image)).Concat(unpublished is null?Array.Empty<BitmapSource>():new[]{unpublished.Image}).Concat(latest is null?Array.Empty<BitmapSource>():new[]{latest.Image}).Distinct().Sum(x=>(long)x.PixelWidth*x.PixelHeight*4)+pins.Sum(x=>x.ImageBytes);
+    private void DisplaysChanged(object? sender,EventArgs e)=>Dispatch(()=> {captureGate.Cancel();activeCapture?.Cancel();delayRequest?.Cancel();lastRegion=null;overlay?.Close();CloseCards();unpublished=null;Notify("Display changed. Pending previews were dismissed; the latest image is still available in the tray.");});
     private void PreferencesChanged(object sender,UserPreferenceChangedEventArgs e)=>Dispatch(()=>{Theme.Configure(settings.Appearance,settings.ReducedMotion);if(tray?.ContextMenuStrip is not null)Theme.Apply(tray.ContextMenuStrip);});
     private void Dispatch(Action action) {if(!disposed&&!app.Dispatcher.HasShutdownStarted)app.Dispatcher.BeginInvoke(action);}
     private void Notify(string message) {if(!disposed)tray?.ShowBalloonTip(3500,"SlipShot",message,Forms.ToolTipIcon.Info);}
@@ -331,8 +350,9 @@ internal sealed class AppController : IDisposable
         if(disposed)return;disposed=true;lifetime.Cancel();
         SystemEvents.DisplaySettingsChanged-=DisplaysChanged;SystemEvents.UserPreferenceChanged-=PreferencesChanged;
         hotkeys?.Dispose();if(tray is not null){tray.Visible=false;tray.ContextMenuStrip?.Dispose();tray.Dispose();}icon?.Dispose();
-        suppressAdvance=true;preview?.Close();overlay?.Close();foreach(var pin in pins.ToArray())pin.Close();queue.Clear();latest=null;lifetime.Dispose();
+        CloseCards();overlay?.Close();foreach(var pin in pins.ToArray())pin.Close();unpublished=null;latest=null;lifetime.Dispose();
     }
     private sealed record Captured(BitmapSource Image,CaptureMonitor Monitor)
     {public EditDocument Document {get;}=new(Image);public string? Hint {get;set;}}
+    private sealed record Card(PreviewWindow Window,Captured Shot);
 }

@@ -1,38 +1,47 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace SlipShot.Core;
 
+// Visible preview cards, oldest first. The newest is shown at the bottom and older cards shift up.
 public sealed class PreviewQueue<T> where T : class
 {
-    private readonly Queue<T> pending = new();
-    public T? Current { get; private set; }
-    public int PendingCount => pending.Count;
-    public void Replace(T item)
-    {ArgumentNullException.ThrowIfNull(item);pending.Clear();Current=item;}
-    public IEnumerable<T> Items
-    {
-        get
-        {
-            if (Current is not null) yield return Current;
-            foreach (T item in pending) yield return item;
-        }
-    }
+    public const int Capacity = 3;
+    private readonly List<T> items = new();
+    public IReadOnlyList<T> Items => items;
+    public T? Newest => items.Count > 0 ? items[^1] : null;
 
-    public void Push(T item)
+    // Adds the newest item and returns the oldest ones pushed past capacity. A busy (dragging)
+    // item is never retired, so the stack may briefly exceed capacity rather than break a drag.
+    public List<T> Push(T item, Func<T, bool> busy)
     {
         ArgumentNullException.ThrowIfNull(item);
-        if (Current is null) { Current = item; return; }
-        // Keep the visible preview; when the backlog is full, discard its oldest pending item.
-        if (pending.Count == 3) pending.Dequeue();
-        pending.Enqueue(item);
+        items.Remove(item);
+        items.Add(item);
+        var retired = new List<T>();
+        while (items.Count > Capacity && Take(items.Count - 1, busy) is T old) retired.Add(old);
+        return retired;
     }
 
-    public void Dismiss() => Current = pending.Count > 0 ? pending.Dequeue() : null;
+    // Retires the oldest idle item first, e.g. to make image memory available for a new capture.
+    public T? RetireOldest(Func<T, bool> busy) => Take(items.Count, busy);
 
-    public void Clear()
+    public bool Remove(T item) => items.Remove(item);
+
+    public List<T> Clear()
     {
-        Current = null;
-        pending.Clear();
+        var all = items.ToList();
+        items.Clear();
+        return all;
+    }
+
+    private T? Take(int within, Func<T, bool> busy)
+    {
+        int index = items.FindIndex(0, within, item => !busy(item));
+        if (index < 0) return null;
+        T old = items[index];
+        items.RemoveAt(index);
+        return old;
     }
 }

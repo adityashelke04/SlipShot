@@ -22,7 +22,7 @@ Five to seven seconds is fast but can rush locating a destination. Thirty second
 
 The default preview duration is 10 seconds, with at most 20 additional seconds of aggregate passive hover/focus grace: 30 seconds total while visible without an active held gesture or drag. Genuine held gestures and active drags pause indefinitely. The timeout must finish independently of animation completion.
 
-A successful new capture replaces the old card. Dismissal must not reveal older captures again. A cancelled capture retains the existing card. Preview publication is deferred while capture is active, and retired cards are not restored from the hidden-window list.
+A successful new capture replaces the old card. (Superseded: cards now stack, up to three, newest at the bottom; the fourth or a budget shortfall retires the oldest idle card. Each card stays bound to its own capture, so the A/B mix-up above cannot recur.) Dismissal must not reveal older captures again. A cancelled capture retains the existing card. Preview publication is deferred while capture is active, and retired cards are not restored from the hidden-window list.
 
 Explicit Copy publishes metadata-free bitmap and PNG representations. It does not publish text or filesystem paths as substitutes for image paste. Automatic copy remains governed by the user's setting, and optional copy failure must not misreport a successful capture as failed.
 

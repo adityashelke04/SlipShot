@@ -77,18 +77,20 @@ public sealed class ClipboardPayloadTests
     public void MissingPixelsAreRejected() => Assert.Throws<ArgumentNullException>(() => ClipboardPayload.Create(null!));
 
     [Test]
-    public void ReplacingFirstCaptureCopiesSecondCapturesPixels()
+    public void NewestStackedCaptureCopiesItsOwnPixels()
     {
         var preview=new PreviewQueue<EditDocument>();
-        preview.Replace(new EditDocument(CoreTests.Image(1,1)));
+        var first=new EditDocument(CoreTests.Image(1,1));
+        preview.Push(first,_=>false);
         var blue=BitmapSource.Create(1,1,96,96,PixelFormats.Bgra32,null,new byte[]{255,0,0,255},4);
-        preview.Replace(new EditDocument(blue));
-        DataObject data=ClipboardPayload.Create(DocumentRenderer.Render(preview.Current!));
+        preview.Push(new EditDocument(blue),_=>false);
+        Assert.That(preview.Items[0],Is.SameAs(first));
+        DataObject data=ClipboardPayload.Create(DocumentRenderer.Render(preview.Newest!));
         Assert.That(Pixels((BitmapSource)data.GetData(DataFormats.Bitmap)),Is.EqualTo(new byte[]{255,0,0,255}));
         using var png=(MemoryStream)data.GetData("PNG");
         var decoded=BitmapDecoder.Create(png,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0];
         Assert.That(Pixels(decoded),Is.EqualTo(new byte[]{255,0,0,255}));
-        Assert.That(preview.PendingCount,Is.Zero);
+        Assert.That(preview.Items.Count,Is.EqualTo(2));
     }
 
     private static byte[] Pixels(BitmapSource image)

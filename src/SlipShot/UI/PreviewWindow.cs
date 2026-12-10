@@ -271,10 +271,15 @@ internal sealed class PreviewWindow : Window
         }
     }
 
-    internal void Place()
+    internal IntPtr Monitor => monitor.Handle;
+    internal double Scale => monitor.Scale;
+
+    // Returns the placed physical height so the controller can stack older cards above this one.
+    internal double Place(double offset = 0)
     {
-        Rect rect = ResourcePolicy.PreviewBounds(new Rect(monitor.Work.Left, monitor.Work.Top, monitor.Work.Width, monitor.Work.Height), monitor.Scale, new Size(ActualWidth, ActualHeight));
+        Rect rect = PreviewStack.Bounds(new Rect(monitor.Work.Left, monitor.Work.Top, monitor.Work.Width, monitor.Work.Height), monitor.Scale, new Size(ActualWidth, ActualHeight), offset);
         Native.Place(this, new Native.RectI { Left = (int)rect.Left, Top = (int)rect.Top, Right = (int)rect.Right, Bottom = (int)rect.Bottom });
+        return rect.Height;
     }
 
     private void Tick(object? sender, EventArgs e)

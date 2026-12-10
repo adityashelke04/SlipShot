@@ -173,21 +173,33 @@ public sealed class CoreTests
     }
 
     [Test]
-    public void PreviewQueueDropsOldestPendingAndClearsReferences()
+    public void PreviewQueueRetiresOldestBeyondCapacityAndClearsReferences()
     {
         var queue = new PreviewQueue<string>();
-        foreach (string item in new[] { "one", "two", "three", "four", "five" }) queue.Push(item);
-        Assert.That(queue.Current, Is.EqualTo("one"));
-        Assert.That(queue.PendingCount, Is.EqualTo(3));
-        Assert.That(queue.Items, Is.EqualTo(new[] { "one", "three", "four", "five" }));
-        queue.Dismiss();
-        Assert.That(queue.Current, Is.EqualTo("three"));
-        queue.Dismiss(); queue.Dismiss(); queue.Dismiss();
-        Assert.That(queue.Current, Is.Null);
-        queue.Push("six"); queue.Push("seven"); queue.Clear();
-        Assert.That(queue.Current, Is.Null);
-        Assert.That(queue.PendingCount, Is.Zero);
+        var retired = new List<string>();
+        foreach (string item in new[] { "one", "two", "three", "four", "five" }) retired.AddRange(queue.Push(item, _ => false));
+        Assert.That(retired, Is.EqualTo(new[] { "one", "two" }));
+        Assert.That(queue.Items, Is.EqualTo(new[] { "three", "four", "five" }));
+        Assert.That(queue.Newest, Is.EqualTo("five"));
+        Assert.That(queue.Remove("four"), Is.True);
+        Assert.That(queue.Remove("four"), Is.False);
+        Assert.That(queue.Clear(), Is.EqualTo(new[] { "three", "five" }));
+        Assert.That(queue.Newest, Is.Null);
         Assert.That(queue.Items, Is.Empty);
+    }
+
+    [Test]
+    public void PreviewQueueNeverRetiresABusyOrTheNewestCard()
+    {
+        var queue = new PreviewQueue<string>();
+        foreach (string item in new[] { "dragging", "b", "c" }) queue.Push(item, _ => false);
+        Assert.That(queue.Push("d", x => x == "dragging"), Is.EqualTo(new[] { "b" }));
+        Assert.That(queue.Items, Is.EqualTo(new[] { "dragging", "c", "d" }));
+        // With every older card busy the stack briefly exceeds capacity instead of dropping the new card.
+        Assert.That(queue.Push("e", _ => true), Is.Empty);
+        Assert.That(queue.Items, Is.EqualTo(new[] { "dragging", "c", "d", "e" }));
+        Assert.That(queue.RetireOldest(x => x == "dragging"), Is.EqualTo("c"));
+        Assert.That(queue.RetireOldest(_ => true), Is.Null);
     }
 
     [Test]
