@@ -44,7 +44,7 @@ internal sealed class PinWindow : Window
         Fit(ResourcePolicy.PinSize(bitmap.PixelWidth,bitmap.PixelHeight,system,area.Width,area.Height).Width/_natural.Width,false);
         ContextMenu=Menu();
         _hide.Tick+=(_,_)=>{_hide.Stop();if(Theme.MotionEnabled)_badge.BeginAnimation(OpacityProperty,new DoubleAnimation(0,TimeSpan.FromMilliseconds(250)));else _badge.Opacity=0;};
-        MouseLeftButtonDown+=(_,e)=>{if(e.ClickCount==2)Reset();else DragMove();};
+        MouseLeftButtonDown+=(_,e)=>{if(e.ClickCount==2)Reset();else if(e.ButtonState==MouseButtonState.Pressed){try{DragMove();}catch(InvalidOperationException){}}};
         MouseWheel+=(_,e)=>{int step=Math.Sign(e.Delta);if(Keyboard.Modifiers.HasFlag(ModifierKeys.Control))SetZoom(ResourcePolicy.PinStep(Zoom,step,.1,4));else SetOpacity(ResourcePolicy.PinStep(Opacity,step,.2,1));e.Handled=true;};
         KeyDown+=(_,e)=>{switch(e.Key){case Key.Escape:Close();break;case Key.Add or Key.OemPlus:SetZoom(ResourcePolicy.PinStep(Zoom,1,.1,4));break;
             case Key.Subtract or Key.OemMinus:SetZoom(ResourcePolicy.PinStep(Zoom,-1,.1,4));break;case Key.D0 or Key.NumPad0:Reset();break;default:return;}e.Handled=true;};

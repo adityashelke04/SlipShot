@@ -83,6 +83,7 @@ internal sealed class AppController : IDisposable
         app.SessionEnding+=(_,e)=>
         {
             // Never lose unsaved edits silently at logoff; the user resolves them in the editor.
+            foreach(var open in editors)open.FlushText();
             var dirty=documents.FirstOrDefault(pair=>pair.Value.IsDirty).Key;
             if(dirty is null)return;
             e.Cancel=true;dirty.Activate();Notify("Save or discard your SlipShot edits before signing out.");
@@ -109,7 +110,7 @@ internal sealed class AppController : IDisposable
     private async Task CaptureRegionAsync(bool repeat=false)
     {
         // Hiding a modal dialog would end its modal loop and strand its buttons.
-        if(System.Windows.Interop.ComponentDispatcher.IsThreadModal){Notify("Close the open SlipShot dialog before capturing.");return;}
+        if(System.Windows.Interop.ComponentDispatcher.IsThreadModal||Native.HasOpenDialog()){Notify("Close the open SlipShot dialog before capturing.");return;}
         if(disposed||exitRequested||Dragging||!captureGate.TryBegin(out long generation)) return;
         var hidden=new List<Window>();
         Task<BitmapSource>? pending=null;
@@ -129,7 +130,15 @@ internal sealed class AppController : IDisposable
             else if(repeat){repeat=false;Notify("No region to repeat yet. Select one now.");}
             long framePixels=(long)monitor.Bounds.Width*monitor.Bounds.Height;
             // Cards never refuse a capture: retire the oldest idle card until the new frame fits.
-            while(!ResourcePolicy.CanAllocate(RetainedBytes(),framePixels)&&cards.RetireOldest(x=>x.Window.IsDragging) is Card old)old.Window.Close();
+            bool retired=false;
+            while(!ResourcePolicy.CanAllocate(RetainedBytes(),framePixels))
+            {
+                long before=RetainedBytes();
+                if(cards.RetireOldest(x=>x.Window.IsDragging) is not Card old)break;
+                old.Window.Close();retired=true;
+                if(RetainedBytes()>=before)break; // Its image is still held elsewhere; retiring more frees nothing.
+            }
+            if(retired)LayoutCards();
             if(!ResourcePolicy.CanAllocate(RetainedBytes(),framePixels)) {Notify("Close an editor or pinned reference, or forget previews, before another capture to keep image memory bounded.");return;}
             foreach(Window window in app.Windows.Cast<Window>().ToArray())
             {
@@ -222,7 +231,8 @@ internal sealed class AppController : IDisposable
     }
     private bool Dragging=>cards.Items.Any(x=>x.Window.IsDragging);
     private Card? CardFor(BitmapSource image)=>cards.Items.LastOrDefault(x=>ReferenceEquals(x.Shot.Image,image));
-    private void CloseCards() {foreach(var card in cards.Clear())card.Window.Close();}
+    // A dragging card stays tracked so the Dragging guard keeps holding during DoDragDrop.
+    private void CloseCards() {foreach(var card in cards.Items.Where(x=>!x.Window.IsDragging).ToArray()){cards.Remove(card);card.Window.Close();}}
     private void ReopenPreview()
     {
         if(captureGate.IsBusy||Dragging)return;
@@ -331,7 +341,7 @@ internal sealed class AppController : IDisposable
             if(register&&hotkeys?.Register(changed.Hotkey)!=true)return "That hotkey is already in use. Try Ctrl+Alt+Q; tray capture remains available.";
             if(register)hotkeyActive=true;
             try {store.Save(changed);}
-            catch(Exception ex) when(IsExpected(ex)) {if(changedBinding){hotkeyActive=hotkeys?.Register(settings.Hotkey)==true;UpdateTrayText();}return "Preferences could not be written beside the app. Choose a writable portable folder."+(hotkeyActive?"":" The capture hotkey is currently unavailable.");}
+            catch(Exception ex) when(IsExpected(ex)) {if(changedBinding){hotkeyActive=hotkeys?.Register(settings.Hotkey)==true;if(!hotkeyActive)hotkeys?.Unregister();UpdateTrayText();}return "Preferences could not be written beside the app. Choose a writable portable folder."+(hotkeyActive?"":" The capture hotkey is currently unavailable.");}
             settings=changed;Theme.Configure(settings.Appearance,settings.ReducedMotion);if(captureItem is not null)captureItem.ShortcutKeyDisplayString=settings.Hotkey;if(tray is not null){UpdateTrayText();if(tray.ContextMenuStrip is not null)Theme.Apply(tray.ContextMenuStrip);}return null;
         });
         preferences.Closed+=(_,_)=>preferences=null;preferences.Show();

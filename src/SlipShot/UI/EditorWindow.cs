@@ -595,6 +595,8 @@ public sealed class EditorWindow : Window
     }
 
     private void ApplyText() => ApplyText(_textEditId ?? _selectedId);
+    // Commits in-progress text typing so closing or signing out cannot treat the edit as clean.
+    internal void FlushText() { if (_textEditId is { } id) { _textEditId = null; ApplyText(id); } }
 
     private void ApplyText(Guid? id)
     {
@@ -1118,6 +1120,7 @@ public sealed class EditorWindow : Window
         if (_allowClose) return;
         if (_busy || _closing) { e.Cancel = true; return; }
         ImageFiles.RefreshSavedState(_document);
+        FlushText();
         CancelGesture();
         if (!_document.IsDirty) return;
         e.Cancel = true;

@@ -30,6 +30,7 @@ internal sealed class Hotkeys : IDisposable
         activeKey = key;
         return true;
     }
+    internal void Unregister() { if (activeId != 0) Native.UnregisterHotKey(source.Handle,activeId); activeId = 0; }
     internal static bool TryParse(string text, out uint modifiers, out uint key)
     {
         modifiers=0; key=0;

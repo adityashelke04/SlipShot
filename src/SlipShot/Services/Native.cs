@@ -43,6 +43,18 @@ internal static class Native
 
     // Visible top-level windows, topmost first, as physical screen rects. Skips our own, minimized, cloaked
     // (other virtual desktops, suspended UWP) and shell-desktop windows. DWM bounds exclude invisible resize borders.
+    // A MessageBox or common file/folder dialog (#32770) of ours is open; capturing would hide it mid-loop.
+    internal static bool HasOpenDialog()
+    {
+        bool found=false; uint self=(uint)Environment.ProcessId; var name=new char[16];
+        EnumWindows((h,_)=>
+        {
+            if(IsWindowVisible(h)&&GetWindowThreadProcessId(h,out var process)!=0&&process==self&&new string(name,0,Math.Max(0,GetClassName(h,name,name.Length)))=="#32770") found=true;
+            return !found;
+        },IntPtr.Zero);
+        return found;
+    }
+
     internal static List<Int32Rect> SnapWindows()
     {
         var list=new List<Int32Rect>(); uint self=(uint)Environment.ProcessId; var name=new char[16];

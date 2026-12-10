@@ -253,6 +253,7 @@ internal sealed class PreviewWindow : Window
         {
             if(copying)return;copying=true;copyButton!.IsEnabled=false;hint.Text="Copying image…";
             try {await copy();hint.Text="Copied · Ctrl+V to paste";}
+            catch(OperationCanceledException) {hint.Text="A newer copy replaced this one";}
             catch(Exception error) {hint.Text="Copy failed · try again";hint.ToolTip=error.Message;}
             finally {copying=false;copyButton.IsEnabled=true;if(!lifetime.IsDismissing){lifetime=new PreviewLifetime(previewDuration);clock.Restart();}}
         }

@@ -41,7 +41,7 @@ internal sealed class SelectionWindow : Window
             // Repaint only when the hovered window or the source pixel under the pointer changes; 4K frames make every render costly.
             if(hover!=surface.Hover || surface.Pointer is not { } old || (int)old.X!=(int)p.X || (int)old.Y!=(int)p.Y) { surface.Pointer=p; surface.Hover=hover; surface.InvalidateVisual(); }
         };
-        MouseLeftButtonUp+=(_,e)=> { if(anchor.HasValue) { endpoint=PixelPoint(e.GetPosition(surface)); Intent=CaptureIntents.FromRelease(Keyboard.Modifiers); if(surface.Hover is { } snapped) { Selection=snapped; Close(); } else Finish(); } };
+        MouseLeftButtonUp+=(_,e)=> { if(anchor.HasValue) { endpoint=PixelPoint(e.GetPosition(surface)); Intent=CaptureIntents.FromRelease(Keyboard.Modifiers); if(surface.Hover is { } snapped) { Selection=snapped; Close(); } else if(WindowSnap.IsClick(anchor.Value,endpoint)) { anchor=null; ReleaseMouseCapture(); } else Finish(); } };
         LostMouseCapture+=(_,_)=> { if(IsVisible) { anchor=null; surface.Selection=Rect.Empty; surface.InvalidateVisual(); } };
         KeyDown+=Keys;
         Deactivated+=(_,_)=> { if(IsVisible) Close(); };

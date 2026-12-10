@@ -42,7 +42,7 @@ public sealed class EditorUxTests
             Assert.That(document.State, Is.SameAs(before), "Keystrokes must not enter history.");
             Assert.That(Field<DocumentState>(editor, "_preview").Annotations[0].Text, Is.EqualTo("New"));
 
-            typeof(EditorWindow).GetMethod("ApplyText", BindingFlags.Instance | BindingFlags.NonPublic, new[] { typeof(Guid?) })!.Invoke(editor, new object?[] { label.Id });
+            editor.FlushText(); // The focus-loss / close commit path.
             Assert.That(document.State.Annotations[0].Text, Is.EqualTo("New"));
             document.Undo();
             Assert.That(document.State, Is.SameAs(before), "One editing session is one undo step.");
