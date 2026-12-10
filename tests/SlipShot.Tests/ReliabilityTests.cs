@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using NUnit.Framework;
 using SlipShot.Services;
 using SlipShot.UI;
@@ -40,6 +42,13 @@ public class ReliabilityTests
         Assert.That(SettingsWindow.FolderSetting(fallback.ToUpperInvariant()+"\\"),Is.Null);
         Assert.That(SettingsWindow.FolderSetting("  "),Is.Null);
         Assert.That(SettingsWindow.FolderSetting(root),Is.EqualTo(root));
+    }
+
+    [TestCase("GetDC")][TestCase("CreateCompatibleDC")][TestCase("CreateDIBSection")][TestCase("SelectObject")][TestCase("BitBlt")]
+    public void CaptureInteropReportsCurrentWin32Errors(string name)
+    {
+        var method=typeof(DesktopCapture).GetMethod(name,BindingFlags.NonPublic|BindingFlags.Static)!;
+        Assert.That(method.GetCustomAttribute<DllImportAttribute>()!.SetLastError,Is.True);
     }
 
     [Test] public void CrashLogSwallowsUnwritableLocation()
