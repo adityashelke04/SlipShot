@@ -23,6 +23,15 @@ public class QuickSaveTests
         using var file=File.OpenRead(second);var image=BitmapDecoder.Create(file,BitmapCreateOptions.None,BitmapCacheOption.OnLoad).Frames[0];
         Assert.That(image.PixelWidth,Is.EqualTo(3));Assert.That(image.PixelHeight,Is.EqualTo(2));
     }
+    [Test] public void QuickSaveRemovesOnlyStaleOrphanedTemporaryExports()
+    {
+        string folder=Path.Combine(root,"captures");Directory.CreateDirectory(folder);
+        string stale=Path.Combine(folder,".slipshot-image-old.tmp"),fresh=Path.Combine(folder,".slipshot-image-new.tmp"),other=Path.Combine(folder,"keep.tmp");
+        foreach(string file in new[]{stale,fresh,other}){File.WriteAllText(file,"x");File.SetLastWriteTimeUtc(file,DateTime.UtcNow.AddHours(-2));}
+        File.SetLastWriteTimeUtc(fresh,DateTime.UtcNow.AddMinutes(-5));
+        ImageFiles.QuickSave(CoreTests.Image(),folder,DateTime.Now);
+        Assert.That(File.Exists(stale),Is.False);Assert.That(File.Exists(fresh),Is.True);Assert.That(File.Exists(other),Is.True);
+    }
     [Test] public void InvalidOrBlockedFolderFailsWithoutFallbackOrPartialImage()
     {
         string blocked=Path.Combine(root,"blocked");File.WriteAllText(blocked,"preserve");

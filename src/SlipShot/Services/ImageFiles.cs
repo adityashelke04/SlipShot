@@ -46,6 +46,7 @@ public static class ImageFiles
         if(!Path.IsPathFullyQualified(directory))throw new ArgumentException("Choose an absolute save folder.",nameof(directory));
         string folder=Path.GetFullPath(directory);
         Directory.CreateDirectory(folder);
+        DeleteStaleTemporaries(folder);
         for(int attempt=0;attempt<16;attempt++)
         {
             string path=GenerateName(folder,now);
@@ -53,6 +54,17 @@ public static class ImageFiles
             catch(IOException) when(File.Exists(path)||Directory.Exists(path)) { }
         }
         throw new IOException("Could not reserve a unique filename. Try saving again.");
+    }
+
+    // A crash mid-save can leave a temporary export behind; an hour-old one cannot belong to a save in progress.
+    private static void DeleteStaleTemporaries(string folder)
+    {
+        try
+        {
+            foreach(string file in Directory.EnumerateFiles(folder,".slipshot-image-*.tmp"))
+                if(file.EndsWith(".tmp",StringComparison.OrdinalIgnoreCase)&&DateTime.UtcNow-File.GetLastWriteTimeUtc(file)>TimeSpan.FromHours(1))SettingsStore.TryDelete(file);
+        }
+        catch(Exception error) when(error is IOException or UnauthorizedAccessException) { }
     }
 
     public static void Save(BitmapSource image, string path, bool overwrite = false, int jpegQuality = 90, Color? jpegBackground = null)
