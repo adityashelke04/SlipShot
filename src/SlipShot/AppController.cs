@@ -33,6 +33,7 @@ internal sealed class AppController : IDisposable
     private Forms.ToolStripMenuItem? captureItem;
     private System.Drawing.Icon? icon;
     private Hotkeys? hotkeys;
+    private bool hotkeyActive;
     private Captured? unpublished; // Delivered, shown once the capture gate frees.
     private SettingsWindow? preferences;
     private Captured? latest;
@@ -75,9 +76,17 @@ internal sealed class AppController : IDisposable
         tray=new Forms.NotifyIcon {Icon=icon,Text="SlipShot · "+settings.Hotkey,ContextMenuStrip=menu,Visible=true};
         tray.DoubleClick+=(_,_)=>Dispatch(()=>_ = CaptureRegionAsync());
         hotkeys=new Hotkeys();hotkeys.Invoked+=()=>_ = CaptureRegionAsync();
-        if(!hotkeys.Register(settings.Hotkey)) Notify("Capture hotkey is unavailable. Use the tray menu and choose another binding in Settings.");
-        else Notify("Ready · "+settings.Hotkey+" captures a region. Screenshots stay in memory until you save or deliberately drag them.");
-        if(store.LoadWarning is not null) Notify(store.LoadWarning);
+        hotkeyActive=hotkeys.Register(settings.Hotkey);UpdateTrayText();
+        // One balloon: a second ShowBalloonTip would replace the first before it is read.
+        string ready=hotkeyActive?"Ready · "+settings.Hotkey+" captures a region. Screenshots stay in memory until you save or deliberately drag them.":"Capture hotkey is unavailable. Use the tray menu and choose another binding in Settings.";
+        Notify(store.LoadWarning is null?ready:store.LoadWarning+" "+ready);
+        app.SessionEnding+=(_,e)=>
+        {
+            // Never lose unsaved edits silently at logoff; the user resolves them in the editor.
+            var dirty=documents.FirstOrDefault(pair=>pair.Value.IsDirty).Key;
+            if(dirty is null)return;
+            e.Cancel=true;dirty.Activate();Notify("Save or discard your SlipShot edits before signing out.");
+        };
         SystemEvents.DisplaySettingsChanged+=DisplaysChanged;
         SystemEvents.UserPreferenceChanged+=PreferencesChanged;
     }
@@ -93,12 +102,14 @@ internal sealed class AppController : IDisposable
             for(int left=seconds;left>0;left--){if(tray is not null)tray.Text="SlipShot · capturing in "+left+"s";await Task.Delay(1000,request.Token);}
         }
         catch(OperationCanceledException){return;}
-        finally {if(ReferenceEquals(delayRequest,request)){delayRequest=null;if(!disposed&&tray is not null)tray.Text="SlipShot · "+settings.Hotkey;}}
+        finally {if(ReferenceEquals(delayRequest,request)){delayRequest=null;if(!disposed)UpdateTrayText();}}
         await CaptureRegionAsync();
     }
 
     private async Task CaptureRegionAsync(bool repeat=false)
     {
+        // Hiding a modal dialog would end its modal loop and strand its buttons.
+        if(System.Windows.Interop.ComponentDispatcher.IsThreadModal){Notify("Close the open SlipShot dialog before capturing.");return;}
         if(disposed||exitRequested||Dragging||!captureGate.TryBegin(out long generation)) return;
         var hidden=new List<Window>();
         Task<BitmapSource>? pending=null;
@@ -315,10 +326,12 @@ internal sealed class AppController : IDisposable
         preferences=new SettingsWindow(settings,changed=>
         {
             bool changedBinding=changed.Hotkey!=settings.Hotkey;
-            if(changedBinding&&hotkeys?.Register(changed.Hotkey)!=true)return "That hotkey is already in use. Try Ctrl+Alt+Q; tray capture remains available.";
+            bool register=changedBinding||!hotkeyActive; // Retry an unchanged binding that failed at startup.
+            if(register&&hotkeys?.Register(changed.Hotkey)!=true)return "That hotkey is already in use. Try Ctrl+Alt+Q; tray capture remains available.";
+            if(register)hotkeyActive=true;
             try {store.Save(changed);}
-            catch(Exception ex) when(IsExpected(ex)) {if(changedBinding)hotkeys?.Register(settings.Hotkey);return "Preferences could not be written beside the app. Choose a writable portable folder.";}
-            settings=changed;Theme.Configure(settings.Appearance,settings.ReducedMotion);if(captureItem is not null)captureItem.ShortcutKeyDisplayString=settings.Hotkey;if(tray is not null){tray.Text="SlipShot · "+settings.Hotkey;if(tray.ContextMenuStrip is not null)Theme.Apply(tray.ContextMenuStrip);}return null;
+            catch(Exception ex) when(IsExpected(ex)) {if(changedBinding){hotkeyActive=hotkeys?.Register(settings.Hotkey)==true;UpdateTrayText();}return "Preferences could not be written beside the app. Choose a writable portable folder."+(hotkeyActive?"":" The capture hotkey is currently unavailable.");}
+            settings=changed;Theme.Configure(settings.Appearance,settings.ReducedMotion);if(captureItem is not null)captureItem.ShortcutKeyDisplayString=settings.Hotkey;if(tray is not null){UpdateTrayText();if(tray.ContextMenuStrip is not null)Theme.Apply(tray.ContextMenuStrip);}return null;
         });
         preferences.Closed+=(_,_)=>preferences=null;preferences.Show();
     }
@@ -339,6 +352,7 @@ internal sealed class AppController : IDisposable
     private long RetainedBytes() => documents.Values.Select(x=>x.Source).Concat(cards.Items.Select(x=>x.Shot.Image)).Concat(unpublished is null?Array.Empty<BitmapSource>():new[]{unpublished.Image}).Concat(latest is null?Array.Empty<BitmapSource>():new[]{latest.Image}).Distinct().Sum(x=>(long)x.PixelWidth*x.PixelHeight*4)+pins.Sum(x=>x.ImageBytes);
     private void DisplaysChanged(object? sender,EventArgs e)=>Dispatch(()=> {captureGate.Cancel();activeCapture?.Cancel();delayRequest?.Cancel();lastRegion=null;overlay?.Close();CloseCards();unpublished=null;Notify("Display changed. Pending previews were dismissed; the latest image is still available in the tray.");});
     private void PreferencesChanged(object sender,UserPreferenceChangedEventArgs e)=>Dispatch(()=>{Theme.Configure(settings.Appearance,settings.ReducedMotion);if(tray?.ContextMenuStrip is not null)Theme.Apply(tray.ContextMenuStrip);});
+    private void UpdateTrayText() {if(tray is not null)tray.Text="SlipShot · "+(hotkeyActive?settings.Hotkey:"hotkey unavailable");}
     private void Dispatch(Action action) {if(!disposed&&!app.Dispatcher.HasShutdownStarted)app.Dispatcher.BeginInvoke(action);}
     private void Notify(string message) {if(!disposed)tray?.ShowBalloonTip(3500,"SlipShot",message,Forms.ToolTipIcon.Info);}
     private static bool IsExpected(Exception ex)=>ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception or System.Runtime.InteropServices.ExternalException or NotSupportedException or OutOfMemoryException;
