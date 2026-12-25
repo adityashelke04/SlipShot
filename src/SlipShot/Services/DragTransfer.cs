@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Media.Imaging;
 
@@ -8,10 +11,13 @@ namespace SlipShot.Services;
 
 public sealed class DragTransferStore
 {
-    // Preserve ownership recognition for transfer files created before the rename.
-    private const string Prefix = ".leftshot-drag-";
+    // Files this store may delete. Quick-save names end in "_001", so a saved capture never matches.
+    // The .leftshot form is what versions up to 0.3.0-preview.1 wrote.
+    private static readonly Regex OwnedName = new(
+        @"^(SlipShot_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}(-[0-9]+)?|\.leftshot-drag-[0-9a-f]{32})\.png$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private const int MaximumFiles = 1024;
-    private const long MaximumBytes = 256L * 1024 * 1024;
+    private const long MaximumBytes = 1024L * 1024 * 1024;
     private static readonly TimeSpan Retention = TimeSpan.FromHours(24);
     private readonly string directory;
     private readonly DragDiagnostics diagnostics;
@@ -25,12 +31,12 @@ public sealed class DragTransferStore
         this.diagnostics = diagnostics;
     }
 
-    // Call only for an explicit drag, with the flattened DocumentRenderer output.
-    public DragTransferLease Prepare(BitmapSource flattened)
+    // Call only for an explicit drag, with frozen flattened pixels and, if already encoded, their PNG.
+    public DragTransferLease Prepare(BitmapSource flattened, byte[]? encoded = null)
     {
         ArgumentNullException.ThrowIfNull(flattened);
         DragTrace trace = diagnostics.Begin();
-        string path = Path.Combine(directory, Prefix + Guid.NewGuid().ToString("N") + ".png");
+        string path = "";
         bool created = false;
         MemoryStream? png = null;
         try
@@ -38,18 +44,18 @@ public sealed class DragTransferStore
             EnsurePlainDirectory();
             Directory.CreateDirectory(directory);
             EnsurePlainDirectory();
-            (int count, long bytes) = SweepExpired();
-            if (count >= MaximumFiles || bytes >= MaximumBytes) throw CapacityError();
-            ImageFiles.Save(flattened, path);
-            created = true;
-            if (new FileInfo(path).Length > MaximumBytes - bytes) throw CapacityError();
-            png = new MemoryStream(File.ReadAllBytes(path), writable: false);
-            BitmapFrame bitmap = BitmapDecoder.Create(png, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
-            bitmap.Freeze();
-            png.Position = 0;
+            encoded ??= ImageFiles.EncodePng(flattened);
+            MakeRoom(encoded.Length);
+            path = UnusedPath();
+            using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                file.Write(encoded);
+            }
+            png = new MemoryStream(encoded, writable: false);
             var data = new DataObject();
             data.SetData(DataFormats.FileDrop, new[] { path }, autoConvert: false);
-            data.SetData(DataFormats.Bitmap, bitmap, autoConvert: false);
+            data.SetData(DataFormats.Bitmap, flattened, autoConvert: false);
             data.SetData("PNG", png, autoConvert: false);
             active.Add(path);
             trace.Record("prepared", bytes: png.Length, width: flattened.PixelWidth, height: flattened.PixelHeight);
@@ -64,27 +70,38 @@ public sealed class DragTransferStore
         }
     }
 
-    private (int Count, long Bytes) SweepExpired()
+    // The name is what the receiving app shows, so it reads like a saved screenshot.
+    private string UnusedPath()
     {
-        int count = 0;
-        long bytes = 0;
+        string stem = Path.Combine(directory, "SlipShot_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture));
+        string path = stem + ".png";
+        for (int index = 2; File.Exists(path) || Directory.Exists(path); index++) path = $"{stem}-{index}.png";
+        return path;
+    }
+
+    // Removes expired files, then the oldest ones, until the new file fits. Refuses only when files in use block it.
+    private void MakeRoom(long incoming)
+    {
         DateTime cutoff = DateTime.UtcNow - Retention;
-        foreach (string path in Directory.EnumerateFiles(directory, Prefix + "*.png", SearchOption.TopDirectoryOnly))
+        List<FileInfo> files = new DirectoryInfo(directory).EnumerateFiles("*.png")
+            .Where(file => OwnedName.IsMatch(file.Name) && (file.Attributes & FileAttributes.ReparsePoint) == 0)
+            .OrderBy(file => file.LastWriteTimeUtc).ToList();
+        int count = files.Count;
+        long bytes = files.Sum(file => file.Length);
+        foreach (FileInfo file in files)
         {
-            if (!IsOwnedName(path)) continue;
-            var file = new FileInfo(path);
-            if (!file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-            if (!active.Contains(path) && file.LastWriteTimeUtc < cutoff)
-            {
-                TryDeleteOwned(path);
-                file.Refresh();
-            }
-            if (!file.Exists) continue;
-            // Count files that survive a failed cleanup against the quota instead of assuming deletion reclaimed their space.
-            count++;
-            bytes = checked(bytes + file.Length);
+            bool full = count >= MaximumFiles || bytes > MaximumBytes - incoming;
+            if (!full && file.LastWriteTimeUtc >= cutoff) return;
+            if (active.Contains(file.FullName)) continue;
+            long length = file.Length;
+            TryDeleteOwned(file.FullName);
+            // A file another app still holds open survives and keeps counting against the limits.
+            if (File.Exists(file.FullName)) continue;
+            count--;
+            bytes -= length;
         }
-        return (count, bytes);
+        if (count >= MaximumFiles || bytes > MaximumBytes - incoming)
+            throw new IOException("Temporary drag files are full and still in use by other apps. Close those apps, or use Copy or Save.");
     }
 
     private void Complete(string path, bool retain)
@@ -107,7 +124,7 @@ public sealed class DragTransferStore
 
     private void TryDeleteOwned(string path)
     {
-        if (!string.Equals(Path.GetDirectoryName(path), directory, StringComparison.OrdinalIgnoreCase) || !IsOwnedName(path)) return;
+        if (!string.Equals(Path.GetDirectoryName(path), directory, StringComparison.OrdinalIgnoreCase) || !OwnedName.IsMatch(Path.GetFileName(path))) return;
         try
         {
             EnsurePlainDirectory();
@@ -117,22 +134,12 @@ public sealed class DragTransferStore
         catch (UnauthorizedAccessException) { }
     }
 
-    private static bool IsOwnedName(string path)
-    {
-        string name = Path.GetFileName(path);
-        return name.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) &&
-            name.EndsWith(".png", StringComparison.OrdinalIgnoreCase) &&
-            Guid.TryParseExact(name[Prefix.Length..^4], "N", out _);
-    }
-
     private void EnsurePlainDirectory()
     {
         for (DirectoryInfo? folder = new(directory); folder is not null; folder = folder.Parent)
             if (folder.Exists && (folder.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("Drag files cannot use a redirected folder. Move the portable app to a regular writable folder.");
     }
-
-    private static IOException CapacityError() => new("Temporary drag files reached the 1024-file or 256-MiB limit. Use Copy or Save, or try again after older drag files expire (24 hours).");
 }
 
 public sealed class DragTransferLease : IDisposable

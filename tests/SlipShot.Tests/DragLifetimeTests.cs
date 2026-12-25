@@ -137,13 +137,9 @@ public sealed class DragLifetimeTests
             for (int index = 1; index < 1024; index++)
                 File.Copy(lease.FilePath, Path.Combine(directory, ".leftshot-drag-" + Guid.NewGuid().ToString("N") + ".png"));
         }
-        string[] original = Directory.GetFiles(directory);
-        Assert.That(original, Has.Length.EqualTo(1024));
-        Assert.Throws<IOException>(() => store.Prepare(CoreTests.Image(1, 1)));
-        Assert.That(Directory.GetFiles(directory), Is.EquivalentTo(original));
-        File.SetLastWriteTimeUtc(original[0], DateTime.UtcNow.AddDays(-2));
+        Assert.That(Directory.GetFiles(directory), Has.Length.EqualTo(1024));
         using DragTransferLease next = store.Prepare(CoreTests.Image(1, 1));
-        Assert.That(File.Exists(original[0]), Is.False);
+        Assert.That(Directory.GetFiles(directory), Has.Length.EqualTo(1024));
     }
 
     private static FORMATETC FileDropFormat() => new()

@@ -37,13 +37,9 @@ public static class ClipboardPayload
         BitmapSource bitmap = BitmapSource.Create(flattened.PixelWidth, flattened.PixelHeight,
             96, 96, PixelFormats.Bgra32, null, pixels, stride);
         bitmap.Freeze();
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var encoded = new MemoryStream();
-        encoder.Save(encoded);
         var data = new DataObject();
         data.SetImage(bitmap);
-        data.SetData("PNG", new MemoryStream(encoded.ToArray(), writable: false), autoConvert: false);
+        data.SetData("PNG", new MemoryStream(ImageFiles.EncodePng(bitmap), writable: false), autoConvert: false);
         return data;
     }
 }

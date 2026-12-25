@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Drag:** dragged files are named like `SlipShot_2026-12-25_20-24-53.png` instead of `.leftshot-drag-<id>.png`; the PNG is encoded in the background when the preview appears, so dragging starts without a pause; when the temporary folder is full the oldest files are removed instead of refusing the drag (limit raised from 256 MiB to 1 GiB, still 1024 files and about 24 hours); releasing the button before a drag is ready no longer drops the image; swapped (left-handed) mouse buttons no longer cancel a held drag.
+- **Capture:** a maximized editor returns correctly after a capture, and a window that cannot be restored no longer blocks later captures.
+
 ## 0.3.0-preview.1 — 2026-12-10
 
 Faster capture-to-result workflow, informed by a comparison with ShareX, Snipaste, CleanShot X, Snipping Tool, Greenshot and Flameshot.

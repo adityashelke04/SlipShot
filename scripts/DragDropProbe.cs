@@ -82,10 +82,7 @@ internal static class DragDropProbe
                     Type controllerType = typeof(DragTransferStore).Assembly.GetType("SlipShot.AppController", throwOnError: true)!;
                     controller = (IDisposable)Activator.CreateInstance(controllerType, BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { app }, null)!;
                     controllerDrag = controllerType.GetMethod("DragImage", BindingFlags.Instance | BindingFlags.NonPublic)!;
-                    Directory.CreateDirectory(directory);
-                    string expectedPath = Path.Combine(directory, "synthetic-expected.png");
-                    ImageFiles.Save(image, expectedPath);
-                    controllerExpected = File.ReadAllBytes(expectedPath);
+                    controllerExpected = ImageFiles.EncodePng(image);
                     // Deliberately never call Start: no tray, hotkeys, clipboard or capture are initialized.
                 }
                 var store = new DragTransferStore(directory);
@@ -130,7 +127,7 @@ internal static class DragDropProbe
                     await Task.Delay(80);
                     inOle.Set();
                     DragDropEffects? effect = null;
-                    if (controllerMode) controllerDrag!.Invoke(controller, new object[] { sourceContent, image });
+                    if (controllerMode) controllerDrag!.Invoke(controller, new object[] { sourceContent, image, Task.FromResult(controllerExpected!) });
                     else effect = DragDrop.DoDragDrop(sourceContent, lease!.Data, DragDropEffects.Copy);
                     input.Join(3000);
                     if (lease is not null) lease.Complete((effect & DragDropEffects.Copy) != 0);

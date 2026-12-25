@@ -114,6 +114,17 @@ public static class ImageFiles
         finally { if (created) SettingsStore.TryDelete(temporary); }
     }
 
+    // Pixels only: the explicit nulls keep a source thumbnail, metadata or color profile out of the PNG.
+    // Safe off the UI thread when the image is frozen.
+    public static byte[] EncodePng(BitmapSource image)
+    {
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(image, null, null, null));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
+
     public static string GenerateName(string directory, DateTime now, string extension = ".png")
     {
         string folder = Path.GetFullPath(directory);
