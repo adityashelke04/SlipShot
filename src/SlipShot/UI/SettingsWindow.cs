@@ -57,6 +57,8 @@ internal sealed class SettingsWindow : Window
             if(Hotkeys.Format(Keyboard.Modifiers,key) is string text){hotkey.Text=text;hotkey.CaretIndex=text.Length;}
         };
         Hint("Click the box and press the shortcut to record it: Ctrl, Alt or Shift plus a letter or F1–F24, such as Ctrl+Alt+S. Backspace clears. Existing bindings are never replaced.");
+        var adjust=Toggle("Adjust the selection before capturing",initial.AdjustSelection);
+        Hint("On: after you select, drag the handles or use the arrow keys, then press Enter or double-click. Off: releasing the mouse captures at once.");
         var copy=Toggle("Copy automatically after capture",initial.AutoCopy);
         Section("Preview");
         var timeout=Field("Preview duration (2–60 seconds)",initial.PreviewSeconds.ToString());
@@ -96,7 +98,7 @@ internal sealed class SettingsWindow : Window
                 try {if(!Path.IsPathFullyQualified(folder.Text)||folder.Text.IndexOfAny(Path.GetInvalidPathChars())>=0)throw new ArgumentException();Path.GetFullPath(folder.Text);}
                 catch(Exception ex) when(ex is ArgumentException or NotSupportedException or PathTooLongException){Failure("Enter a full folder path, such as "+ImageFiles.DefaultSaveDirectory,folder);return;}
             }
-            var changed=initial with {Hotkey=hotkey.Text,Appearance=(string)appearance.SelectedItem,PreviewSeconds=seconds,ReducedMotion=motion.IsChecked==true,AutoCopy=copy.IsChecked==true,SaveDirectory=FolderSetting(folder.Text),JpegQuality=jpeg,JpegBackground=background.Text};
+            var changed=initial with {Hotkey=hotkey.Text,Appearance=(string)appearance.SelectedItem,PreviewSeconds=seconds,ReducedMotion=motion.IsChecked==true,AutoCopy=copy.IsChecked==true,AdjustSelection=adjust.IsChecked==true,SaveDirectory=FolderSetting(folder.Text),JpegQuality=jpeg,JpegBackground=background.Text};
             string? failure=apply(changed);if(failure is null) Close();else Failure(failure);
         },true);save.IsDefault=true;save.Margin=new Thickness(4,0,0,0);actions.Children.Add(save);
         SourceInitialized+=(_,_)=>Native.Protect(this,false);

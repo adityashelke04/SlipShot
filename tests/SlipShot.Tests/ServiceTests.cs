@@ -150,7 +150,7 @@ public sealed class ServiceTests
         var store = new SettingsStore(path);
         Assert.That(store.Load(), Is.EqualTo(new AppSettings()));
         Assert.That(store.LoadWarning, Is.Null);
-        var settings = new AppSettings { Appearance = "Dark", PreviewSeconds = 12, ReducedMotion = true, AutoCopy = true, SaveDirectory = directory };
+        var settings = new AppSettings { Appearance = "Dark", PreviewSeconds = 12, ReducedMotion = true, AutoCopy = true, AdjustSelection = true, SaveDirectory = directory };
         store.Save(settings);
         Assert.That(store.Load(), Is.EqualTo(settings));
         foreach (string invalid in new[] { "{broken", "null", "{\"Version\":2}", "{\"JpegQuality\":0}", "{\"JpegBackground\":\"#00FFFFFF\"}" })

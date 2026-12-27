@@ -63,6 +63,8 @@ internal static class VisualCheck
             RenderContent(invalidSettings,new Size(360,400),Path.Combine(output,$"settings-{appearance.ToLowerInvariant()}-error.png"));
             RenderContent(new PinWindow(sample.Source),new Size(360,260),Path.Combine(output,$"pin-{appearance.ToLowerInvariant()}.png"));
             RenderContent(new SelectionWindow(sample.Source,monitor),new Size(960,540),Path.Combine(output,$"selection-{appearance.ToLowerInvariant()}.png"));
+            var adjusting=new SelectionWindow(sample.Source,monitor,adjust:true);adjusting.Offer(new Int32Rect(120,30,500,300));
+            RenderContent(adjusting,new Size(960,540),Path.Combine(output,$"selection-{appearance.ToLowerInvariant()}-adjust.png"));
             RenderElement(ControlSheet(),new Size(520,490),Path.Combine(output,$"controls-{appearance.ToLowerInvariant()}.png"));
             var exportMenu=new ContextMenu();exportMenu.Items.Add(new MenuItem {Header="Save a copy as…",InputGestureText="Ctrl+Shift+S"});
             RenderElement(exportMenu,new Size(340,52),Path.Combine(output,$"menu-{appearance.ToLowerInvariant()}.png"));
