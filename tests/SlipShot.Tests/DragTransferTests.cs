@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -120,8 +121,10 @@ public sealed class DragTransferTests
         string expired;
         using (DragTransferLease accepted = store.Prepare(CoreTests.Image()))
         {
-            expired = accepted.FilePath;
             accepted.Complete(true);
+            // Give it its real age in the name too, so the next drag cannot reuse the freed name.
+            expired = Path.Combine(directory, "SlipShot_2026-01-02_03-04-05.png");
+            File.Move(accepted.FilePath, expired);
         }
         string unrelated = Path.Combine(directory, ".leftshot-drag-user-image.png");
         File.WriteAllText(unrelated, "keep me");
@@ -141,22 +144,58 @@ public sealed class DragTransferTests
     }
 
     [Test]
-    public void FileCountBudgetRefusesAnotherDragWithoutDeletingRecentTransfers()
+    public void DraggedFilesGetReadableDatedNamesThatNeverCollide()
     {
         var store = new DragTransferStore(directory);
-        using (DragTransferLease lease = store.Prepare(CoreTests.Image(1, 1)))
+        using DragTransferLease first = store.Prepare(CoreTests.Image(1, 1));
+        using DragTransferLease second = store.Prepare(CoreTests.Image(1, 1));
+        foreach (DragTransferLease lease in new[] { first, second })
+            Assert.That(Path.GetFileName(lease.FilePath), Does.Match(@"^SlipShot_\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(-\d+)?\.png$"));
+        Assert.That(second.FilePath, Is.Not.EqualTo(first.FilePath));
+    }
+
+    [Test]
+    public void PngEncodedAheadOfTheDragIsHandedOverByteForByte()
+    {
+        BitmapSource image = CoreTests.Image(17, 13);
+        image.Freeze();
+        byte[] png = Task.Run(() => ImageFiles.EncodePng(image)).GetAwaiter().GetResult();
+        using DragTransferLease lease = new DragTransferStore(directory).Prepare(image, png);
+        Assert.That(File.ReadAllBytes(lease.FilePath), Is.EqualTo(png));
+        Assert.That(((MemoryStream)lease.Data.GetData("PNG", false)).ToArray(), Is.EqualTo(png));
+    }
+
+    [Test]
+    public void SweepRecognizesOldAndNewNamesButNotSavedCaptures()
+    {
+        string[] owned = { ".leftshot-drag-" + Guid.NewGuid().ToString("N") + ".png", "SlipShot_2026-01-02_03-04-05.png", "SlipShot_2026-01-02_03-04-05-2.png" };
+        string[] kept = { "SlipShot_2026-01-02_03-04-05_001.png", "SlipShot_2026-01-02_03-04-05-2 copy.png", "SlipShot_mine.png" };
+        foreach (string name in owned.Concat(kept))
         {
-            lease.Complete(true);
-            for (int i = 1; i < 1024; i++)
-                File.Copy(lease.FilePath, Path.Combine(directory, ".leftshot-drag-" + Guid.NewGuid().ToString("N") + ".png"));
+            File.WriteAllText(Path.Combine(directory, name), "old");
+            File.SetLastWriteTimeUtc(Path.Combine(directory, name), DateTime.UtcNow.AddDays(-2));
         }
-        string[] original = Directory.GetFiles(directory);
-        Assert.Throws<IOException>(() => store.Prepare(CoreTests.Image(1, 1)));
-        Assert.That(Directory.GetFiles(directory), Is.EquivalentTo(original));
-        File.SetLastWriteTimeUtc(original[0], DateTime.UtcNow.AddDays(-2));
+        using DragTransferLease next = new DragTransferStore(directory).Prepare(CoreTests.Image(1, 1));
+        Assert.That(Directory.GetFiles(directory).Select(Path.GetFileName), Is.EquivalentTo(kept.Append(Path.GetFileName(next.FilePath))));
+    }
+
+    [Test]
+    public void FullFileCountDropsTheOldestReleasedTransferInsteadOfRefusing()
+    {
+        var store = new DragTransferStore(directory);
+        using DragTransferLease active = store.Prepare(CoreTests.Image(1, 1));
+        for (int i = 1; i < 1024; i++)
+            File.Copy(active.FilePath, Path.Combine(directory, ".leftshot-drag-" + Guid.NewGuid().ToString("N") + ".png"));
+        string[] others = Directory.GetFiles(directory).Where(path => path != active.FilePath).ToArray();
+        File.SetLastWriteTimeUtc(active.FilePath, DateTime.UtcNow.AddHours(-4));
+        File.SetLastWriteTimeUtc(others[0], DateTime.UtcNow.AddHours(-3));
+        File.SetLastWriteTimeUtc(others[1], DateTime.UtcNow.AddHours(-2));
+        // A receiving app still reading the oldest file keeps it; the next oldest makes room.
+        using var reader = new FileStream(others[0], FileMode.Open, FileAccess.Read, FileShare.Read);
         using DragTransferLease next = store.Prepare(CoreTests.Image(1, 1));
-        Assert.That(Directory.GetFiles(directory), Has.Length.EqualTo(1024));
-        Assert.That(File.Exists(original[0]), Is.False);
+        Assert.That(File.Exists(active.FilePath), Is.True);
+        Assert.That(others.Where(path => !File.Exists(path)), Is.EqualTo(new[] { others[1] }));
+        Assert.That(File.Exists(next.FilePath), Is.True);
     }
 
     [Test]
@@ -171,14 +210,23 @@ public sealed class DragTransferTests
         Assert.That(Directory.GetFiles(directory), Has.Length.EqualTo(33));
     }
 
-    [Test]
-    public void ByteBudgetRefusesAnotherDragAndRemovesItsPartialTransfer()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void FullByteBudgetDropsOldFilesButRefusesWhenTheyAreStillInUse(bool inUse)
     {
         string retained = Path.Combine(directory, ".leftshot-drag-" + Guid.NewGuid().ToString("N") + ".png");
         using (var file = new FileStream(retained, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            file.SetLength(256L * 1024 * 1024 - 1);
-        Assert.Throws<IOException>(() => new DragTransferStore(directory).Prepare(CoreTests.Image(1, 1)));
-        Assert.That(Directory.GetFiles(directory), Is.EqualTo(new[] { retained }));
+            file.SetLength(1024L * 1024 * 1024 - 1);
+        var store = new DragTransferStore(directory);
+        if (inUse)
+        {
+            using var reader = new FileStream(retained, FileMode.Open, FileAccess.Read, FileShare.Read);
+            Assert.Throws<IOException>(() => store.Prepare(CoreTests.Image(1, 1)));
+            Assert.That(Directory.GetFiles(directory), Is.EqualTo(new[] { retained }));
+            return;
+        }
+        using DragTransferLease next = store.Prepare(CoreTests.Image(1, 1));
+        Assert.That(Directory.GetFiles(directory), Is.EqualTo(new[] { next.FilePath }));
     }
 
     [Test]

@@ -13,6 +13,7 @@ public sealed record AppSettings
     public int PreviewSeconds { get; init; } = 10;
     public bool ReducedMotion { get; init; }
     public bool AutoCopy { get; init; }
+    public bool AdjustSelection { get; init; }
     public string? SaveDirectory { get; init; }
     public int JpegQuality { get; init; } = 90;
     public string JpegBackground { get; init; } = "#FFFFFF";

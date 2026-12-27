@@ -142,7 +142,7 @@ internal sealed class AppController : IDisposable
             if(!ResourcePolicy.CanAllocate(RetainedBytes(),framePixels)) {Notify("Close an editor or pinned reference, or forget previews, before another capture to keep image memory bounded.");return;}
             foreach(Window window in app.Windows.Cast<Window>().ToArray())
             {
-                if(window.IsVisible) {hidden.Add(window);window.Hide();}
+                if(window.IsVisible) {hidden.Add(window);Native.HideForCapture(window);}
             }
             // Allow the tray menu to close, then wait for DWM to present hidden own windows.
             await app.Dispatcher.InvokeAsync(()=> { },System.Windows.Threading.DispatcherPriority.ContextIdle);
@@ -153,7 +153,7 @@ internal sealed class AppController : IDisposable
             if(!repeat)
             {
                 var b=monitor.Bounds;
-                var window=new SelectionWindow(frame,monitor,WindowSnap.ToFrame(Native.SnapWindows(),b.Left,b.Top,frame.PixelWidth,frame.PixelHeight));overlay=window;
+                var window=new SelectionWindow(frame,monitor,WindowSnap.ToFrame(Native.SnapWindows(),b.Left,b.Top,frame.PixelWidth,frame.PixelHeight),settings.AdjustSelection);overlay=window;
                 var selected=new TaskCompletionSource<Int32Rect?>(TaskCreationOptions.RunContinuationsAsynchronously);
                 window.Closed+=(_,_)=>selected.TrySetResult(window.Selection);
                 window.Show();
@@ -170,17 +170,23 @@ internal sealed class AppController : IDisposable
         finally
         {
             activeCapture=null;
-            foreach(var window in hidden)
+            try
             {
-                if(disposed||!app.Windows.Cast<Window>().Contains(window))continue;
-                window.ShowActivated=false;window.Show();
+                foreach(var window in hidden)
+                {
+                    if(disposed||!app.Windows.Cast<Window>().Contains(window))continue;
+                    Native.ShowAfterCapture(window);
+                }
             }
-            // A timed-out native call cannot be killed safely. Keep the capture gate occupied until it returns.
-            if(pending is not null&&!pending.IsCompleted)
+            finally // A window that fails to return must not block every later capture.
             {
-                _=pending.ContinueWith(task=> { _=task.Exception; Dispatch(()=> {captureGate.TryComplete(generation);ShowPreview();}); },TaskScheduler.Default);
+                // A timed-out native call cannot be killed safely. Keep the capture gate occupied until it returns.
+                if(pending is not null&&!pending.IsCompleted)
+                {
+                    _=pending.ContinueWith(task=> { _=task.Exception; Dispatch(()=> {captureGate.TryComplete(generation);ShowPreview();}); },TaskScheduler.Default);
+                }
+                else {captureGate.TryComplete(generation);if(!disposed)ShowPreview();}
             }
-            else {captureGate.TryComplete(generation);if(!disposed)ShowPreview();}
         }
     }
 
@@ -205,11 +211,12 @@ internal sealed class AppController : IDisposable
     {
         if(disposed||exitRequested||captureGate.IsBusy||unpublished is not Captured shot)return;
         unpublished=null;
+        _=shot.Png; // Encode in the background now, so a drag starts without a pause.
         ImageFiles.RefreshSavedState(shot.Document);
         string? hint=shot.Hint;shot.Hint=null; // Show an intent's result once, not again on reopen.
         var card=new PreviewWindow(shot.Image,shot.Monitor,settings.PreviewSeconds,
             ()=>OpenEditor(shot),()=>CopyAsync(new EditDocument(shot.Image)),
-            ()=>SaveAsync(shot.Document),()=> {try {Pin(shot.Image);}catch(InvalidOperationException ex){Notify(ex.Message);} },DragImage,shot.Document,()=>CaptureFolder.Open(settings.SaveDirectory,shot.Document.SavedPath),hint);
+            ()=>SaveAsync(shot.Document),()=> {try {Pin(shot.Image);}catch(InvalidOperationException ex){Notify(ex.Message);} },(source,image)=>DragImage(source,image,shot.Png),shot.Document,()=>CaptureFolder.Open(settings.SaveDirectory,shot.Document.SavedPath),hint);
         var entry=new Card(card,shot);
         foreach(var old in cards.Push(entry,x=>x.Window.IsDragging))old.Window.Close();
         // A card removed from the stack first (retired, forgotten) closes without relayout or resurfacing.
@@ -245,13 +252,17 @@ internal sealed class AppController : IDisposable
     private void Forget()
     {if(Dragging)return;CloseCards();unpublished=null;latest=null;Notify("Preview memory released. Open editors and pinned references remain available.");}
 
-    private void DragImage(DependencyObject source,BitmapSource image)
+    // The image is already flattened pixels detached from the monitor frame (see DeliverAsync).
+    private void DragImage(DependencyObject source,BitmapSource image,Task<byte[]> png)
     {
-        if(!ResourcePolicy.CanAllocate(RetainedBytes(),(long)image.PixelWidth*image.PixelHeight,4))throw new InvalidOperationException("Close another editor or reference before dragging this image.");
-        using var transfer=dragTransfers.Prepare(DocumentRenderer.Render(new EditDocument(image)));
+        if(!ResourcePolicy.CanAllocate(RetainedBytes(),(long)image.PixelWidth*image.PixelHeight,2))throw new InvalidOperationException("Close another editor or reference before dragging this image.");
+        bool held=Native.PrimaryButtonDown();
+        using var transfer=dragTransfers.Prepare(image,png.GetAwaiter().GetResult());
+        // Released while a large image was still encoding: starting now would drop it wherever the pointer is.
+        if(held&&!Native.PrimaryButtonDown())return;
         try
         {
-            transfer.Trace.Record("native_start",leftButtonDown:Native.GetAsyncKeyState(1)<0);
+            transfer.Trace.Record("native_start",leftButtonDown:Native.PrimaryButtonDown());
             var effect=DragDrop.DoDragDrop(source,transfer.Data,DragDropEffects.Copy);
             transfer.Trace.Record("native_return", effect:(int)effect);
             transfer.Complete((effect&DragDropEffects.Copy)!=0);
@@ -378,6 +389,11 @@ internal sealed class AppController : IDisposable
         CloseCards();overlay?.Close();foreach(var pin in pins.ToArray())pin.Close();unpublished=null;latest=null;lifetime.Dispose();
     }
     private sealed record Captured(BitmapSource Image,CaptureMonitor Monitor)
-    {public EditDocument Document {get;}=new(Image);public string? Hint {get;set;}}
+    {
+        public EditDocument Document {get;}=new(Image);public string? Hint {get;set;}
+        private Task<byte[]>? png;
+        // In memory only; no file exists until a drag. A failed encode (low memory) is retried on the next drag.
+        public Task<byte[]> Png=>png is null or {IsFaulted:true}?png=Task.Run(()=>ImageFiles.EncodePng(Image)):png;
+    }
     private sealed record Card(PreviewWindow Window,Captured Shot);
 }

@@ -133,7 +133,7 @@ internal sealed class PreviewWindow : Window
         retention.VerticalAlignment = VerticalAlignment.Center;
         retention.TextWrapping = TextWrapping.NoWrap;
         retention.TextTrimming = TextTrimming.CharacterEllipsis;
-        retention.ToolTip = $"Auto-hides after {seconds} seconds, with up to {seconds*2} additional seconds of hover grace. Holding/dragging pauses it. Accepted drops and data read by another app keep a temporary PNG in data/drag-out for at least 24 hours, even if the drag is then canceled; cleanup occurs on a later drag.";
+        retention.ToolTip = $"Auto-hides after {seconds} seconds, with up to {seconds*2} additional seconds of hover grace. Holding/dragging pauses it. Accepted drops and data read by another app keep a temporary PNG in data/drag-out for about 24 hours, even if the drag is then canceled; a later drag cleans it up, sooner if the folder is full.";
         footer.Children.Add(retention);
         if(openLocation is not null)
         {
@@ -293,7 +293,7 @@ internal sealed class PreviewWindow : Window
         clock.Restart();
         // Close from the timer even if a fade is replaced, disabled or never receives Completed.
         if (lifetime.IsDismissing) {if(lifetime.AdvanceDismissal(elapsed))Close();return;}
-        if (!dragging && gesture.CancelReleasedHold(Native.GetAsyncKeyState(1)<0) && IsMouseCaptureWithin && Mouse.Captured is UIElement captured)
+        if (!dragging && gesture.CancelReleasedHold(Native.PrimaryButtonDown()) && IsMouseCaptureWithin && Mouse.Captured is UIElement captured)
             captured.ReleaseMouseCapture();
         IntPtr handle=new WindowInteropHelper(this).Handle;
         bool passive=Native.PointerInside(handle) || (Native.GetForegroundWindow()==handle && IsKeyboardFocusWithin);

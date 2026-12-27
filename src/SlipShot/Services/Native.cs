@@ -29,8 +29,12 @@ internal static class Native
     [DllImport("dwmapi.dll")] internal static extern int DwmFlush();
     [DllImport("dwmapi.dll")] internal static extern int DwmSetWindowAttribute(IntPtr hwnd,int attribute,ref int value,int size);
     [DllImport("user32.dll")] internal static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd,int command);
     [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    // GetAsyncKeyState reads physical buttons; with swapped buttons (SM_SWAPBUTTON) the primary one is the right.
+    internal static bool PrimaryButtonDown() => GetAsyncKeyState(GetSystemMetrics(23)!=0?2:1)<0;
     [DllImport("user32.dll")] internal static extern bool GetWindowRect(IntPtr hwnd,out RectI rect);
     private delegate bool EnumWindowsProc(IntPtr hwnd,IntPtr data);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback,IntPtr data);
@@ -100,6 +104,19 @@ internal static class Native
         }
         // Best effort only. Own windows are also hidden and the compositor flushed before capture.
         SetWindowDisplayAffinity(handle, 0x11);
+    }
+
+    // WPF cannot re-show a maximized window without activating it (Show throws), so those are hidden behind its back.
+    internal static void HideForCapture(Window window)
+    {
+        if(window.WindowState==WindowState.Maximized)ShowWindow(new WindowInteropHelper(window).Handle,0); // SW_HIDE
+        else window.Hide();
+    }
+    internal static void ShowAfterCapture(Window window)
+    {
+        // IsVisible stays true when WPF was not told about the hide.
+        if(window.IsVisible)ShowWindow(new WindowInteropHelper(window).Handle,8); // SW_SHOWNA
+        else {window.ShowActivated=false;window.Show();}
     }
 
     internal static void Place(Window window, RectI rect, bool topmost = true)

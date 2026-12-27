@@ -789,8 +789,7 @@ public sealed class EditorWindow : Window
             {
                 var point = ImagePoint(e);
                 int handle = Selected is { } selected ? HandleAt(selected.Bounds, point) : -1;
-                _surface.Cursor = handle switch { 0 or 4 => Cursors.SizeNWSE, 2 or 6 => Cursors.SizeNESW, 1 or 5 => Cursors.SizeNS, 3 or 7 => Cursors.SizeWE,
-                    _ => AnnotationAt(point) is null ? Cursors.Arrow : Cursors.SizeAll };
+                _surface.Cursor = HandleCursor(handle, handle < 0 && AnnotationAt(point) is null ? Cursors.Arrow : Cursors.SizeAll);
             }
             return;
         }
@@ -918,12 +917,17 @@ public sealed class EditorWindow : Window
         }
     }
 
-    private static Point[] Handles(Rect r) => new[]
+    internal static Point[] Handles(Rect r) => new[]
     {
         r.TopLeft, new Point(r.X + r.Width / 2, r.Top), r.TopRight,
         new Point(r.Right, r.Y + r.Height / 2), r.BottomRight,
         new Point(r.X + r.Width / 2, r.Bottom), r.BottomLeft,
         new Point(r.Left, r.Y + r.Height / 2)
+    };
+
+    internal static Cursor HandleCursor(int handle, Cursor otherwise) => handle switch
+    {
+        0 or 4 => Cursors.SizeNWSE, 2 or 6 => Cursors.SizeNESW, 1 or 5 => Cursors.SizeNS, 3 or 7 => Cursors.SizeWE, _ => otherwise
     };
 
     private int HandleAt(Rect bounds, Point point)
